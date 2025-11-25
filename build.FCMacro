@@ -1,0 +1,4333 @@
+from math import acos, atan2, pi
+
+def getDocument(document = None):
+	if document is None:
+		return App.activeDocument()
+	else:
+		return App.getDocument(str(document))
+
+def getExports(objects, export):
+	if len(export) > 0:
+		exports = []
+
+		for name, labels in export:
+			name = str(name)
+			if name in objects:
+				object = objects[name]
+				parameters = {}
+				for label in labels:
+					name = str(label)
+					cell = object.getCellFromAlias(name)
+					if cell is None:
+						parameters[name] = None
+					else:
+						parameters[name] = object.get(cell)
+
+				parameters['FullName'] = object.FullName
+				exports.append(parameters)
+			else:
+				return None
+
+		return exports
+
+	return None
+
+def getObject(self, index):
+	return self.objects[self.labels[index]]
+
+def getObjectName(self, index):
+	return self.objects[self.labels[index]].FullName
+
+def getOrigin(body):
+	return body.OutList[0]
+
+def getXAxis(origin):
+	return origin.OutList[0]
+
+def getYAxis(origin):
+	return origin.OutList[1]
+
+def getZAxis(origin):
+	return origin.OutList[2]
+
+def getXYPlane(origin):
+	return origin.OutList[3]
+
+def getXZPlane(origin):
+	return origin.OutList[4]
+
+def getYZPlane(origin):
+	return origin.OutList[5]
+
+def newObject(self, objects, object, export = False):
+	if export:
+		self.labels.append(object.Name)
+
+	objects.append(object)
+
+	return object
+
+def resetObjects(self):
+	self.labels = []
+
+	self.objects = None
+	self.exports = None
+
+	return []
+
+def setObjects(self):
+	document = self.document
+	labels = self.labels
+
+	objects = {}
+	for label in labels:
+		name = str(label)
+		objects[name] = document.getObject(name)
+
+	self.objects = objects
+
+	if document.isTouched():
+		document.recompute()
+
+	self.export()
+
+def quantity(value):
+	return App.Units.Quantity(str(value))
+
+class Spreadsheet:
+	columns = 'ABCDEFGHIJKL'
+
+	def __init__(self, object):
+		self.object = object
+
+	def getName(self):
+		return self.object.Name
+
+	def set(self, row, name, parameters):
+		column = self.columns[0]
+		index = 0
+		size = len(self.columns)
+
+		object = self.object
+		object.set(f'{column}{row}', f"'{name}")
+
+		if size > 1:
+			value = row + 1
+			if len(name) > 0:
+				for label in sorted(parameters.keys()):
+					index += 1
+					if index >= size:
+						index = 1
+						row += 2
+						value += 2
+
+					column = self.columns[index]
+					object.set(f'{column}{row}', f"'{label}")
+
+					cell = f'{column}{value}'
+					object.set(cell, f'={parameters[label]}')
+					object.setAlias(cell, f'{name}{label}')
+			else:
+				index = -1
+				for label in sorted(parameters.keys()):
+					index += 1
+					if index >= size:
+						index = 0
+						row += 2
+						value += 2
+
+					column = self.columns[index]
+					object.set(f'{column}{row}', f"'{label}")
+
+					cell = f'{column}{value}'
+					object.set(cell, f'={parameters[label]}')
+					object.setAlias(cell, f'{label}')
+
+		return row + 2
+
+def newAdditiveLoft(body, sketch, sections, name = 'AdditiveLoft'):
+	additiveLoft = body.newObject('PartDesign::AdditiveLoft', name)
+	additiveLoft.Profile = sketch
+
+	sketch.Visibility = False
+
+	value = []
+	for sketch, objects in sections:
+		value.append((sketch, objects))
+		sketch.Visibility = False
+
+	additiveLoft.Sections = value
+
+	return additiveLoft
+
+def newBinder(body, support, name = 'Binder'):
+	binder = body.newObject('PartDesign::SubShapeBinder', name)
+	binder.Support = support
+
+	return binder
+
+def newBody(document, name = 'Body'):
+	return document.addObject('PartDesign::Body', name)
+
+def newBoolean(body, objects, type = 0, name = 'Boolean'):
+	boolean = body.newObject('PartDesign::Boolean', name)
+	boolean.setObjects(objects)
+	boolean.Type = type
+
+	return boolean
+
+def newBuild(self, objects, document, spreadsheet, servo, cone, cylinder, connector, leg, index, parameters, export, build):
+	link = newObject(self, objects, newLink(document, getObject(leg, index + 1)))
+	part = newObject(self, objects, newPart(document))
+
+	part.addObject(link)
+
+	name = getObjectName(cylinder, 0)
+	part.setExpression('.Placement.Base.z', f'-{name}.Height')
+
+	object = {
+		'link': link,
+		'part': part,
+	}
+
+	document.recompute()
+	body = newObject(self, objects, newPart(document))
+	body.addObject(part)
+
+	body.Placement.Rotation.Angle = pi
+	body.Placement.Rotation.Axis = App.Vector(1.0, 0.0, 0.0)
+
+	link = newObject(self, objects, newLink(document, getObject(servo, 2)))
+	part = newObject(self, objects, newPart(document))
+
+	part.addObject(link)
+	part.addObject(body)
+
+	name = getObjectName(servo, 0)
+	part.setExpression('.Placement.Base.z', f'{name}.Height1 + {name}.Height2 + {name}.Height3 + {name}.Height4')
+
+	name = spreadsheet.getName()
+	angle = parameters + 1
+	part.setExpression('.Placement.Rotation.Angle', f'{name}.Leg{index}Angle{angle}')
+
+	document.recompute()
+	link = newObject(self, objects, newLink(document, getObject(servo, 1)))
+	body = newObject(self, objects, newPart(document))
+
+	body.addObject(link)
+	body.addObject(part)
+
+	name = getObjectName(cone, 0)
+	body.setExpression('.Placement.Base.z', f'{name}.ServoOffsetY + {name}.Tolerance')
+
+	document.recompute()
+	link = newObject(self, objects, newLink(document, getObject(cone, 1)))
+	part = newObject(self, objects, newPart(document))
+
+	part.addObject(link)
+	part.addObject(body)
+
+	name = getObjectName(servo, 0)
+	part.setExpression('.Placement.Base.x', f'-{name}.BodyOffsetX')
+
+	document.recompute()
+	body = newObject(self, objects, newPart(document))
+
+	body.addObject(part)
+
+	name = connector.exports[0]['FullName']
+	body.setExpression('.Placement.Rotation.Angle', f'{name}.Leg{index}Angle{angle}')
+	body.Placement.Rotation.Axis = App.Vector(0.0, 0.0, 1.0)
+
+	document.recompute()
+	part = newObject(self, objects, newPart(document))
+
+	part.addObject(body)
+
+	part.Placement.Rotation.Angle = pi / 2.0
+	part.Placement.Rotation.Axis = App.Vector(0.0, 1.0, 0.0)
+
+	document.recompute()
+	body = newObject(self, objects, newPart(document))
+
+	body.addObject(part)
+
+	name = cylinder.exports[0]['FullName']
+	body.setExpression('.Placement.Rotation.Angle', f'{name}.Leg{index}Angle')
+	body.Placement.Rotation.Axis = App.Vector(0.0, 0.0, 1.0)
+
+	document.recompute()
+	part = newObject(self, objects, newPart(document))
+
+	part.addObject(body)
+
+	name = connector.exports[0]['FullName']
+	part.setExpression('.Placement.Base.x', f'{name}.Leg{index}X')
+	part.setExpression('.Placement.Base.y', f'{name}.Leg{index}Y')
+	part.setExpression('.Placement.Base.z', f'{name}.Leg{index}Z')
+
+	document.recompute()
+	link = newObject(self, objects, newLink(document, getObject(connector, 2 * index + parameters - 1)))
+	body = newObject(self, objects, newPart(document))
+
+	body.addObject(link)
+	body.addObject(part)
+
+	if export is None:
+		name = getObjectName(cone, 0)
+		body.setExpression('.Placement.Base.x', f'{name}.OutHeight - {name}.InHeight')
+
+		document.recompute()
+		part = newObject(self, objects, newPart(document))
+
+		part.addObject(body)
+
+		name = cylinder.exports[0]['FullName']
+		angle *= 2
+		part.setExpression('.Placement.Rotation.Angle', f'{name}.Leg{index}ConnectorAngle{angle}')
+		part.Placement.Rotation.Axis = App.Vector(-1.0, 0.0, 0.0)
+
+		document.recompute()
+		body = newObject(self, objects, newPart(document))
+
+		body.addObject(part)
+
+		parameters = angle - 1
+		body.setExpression('.Placement.Rotation.Angle', f'-{name}.Leg{index}ConnectorAngle{parameters}')
+		body.setExpression('.Placement.Rotation.Axis.x', f'{name}.Leg{index}ConnectorX{angle}')
+		body.setExpression('.Placement.Rotation.Axis.y', f'{name}.Leg{index}ConnectorY{angle}')
+		body.setExpression('.Placement.Rotation.Axis.z', f'{name}.Leg{index}ConnectorZ{angle}')
+
+		body.setExpression('.Placement.Base.x', f'{name}.Leg{index}ConnectorX{parameters}')
+		body.setExpression('.Placement.Base.y', f'{name}.Leg{index}ConnectorY{parameters}')
+		body.setExpression('.Placement.Base.z', f'{name}.Leg{index}ConnectorZ{parameters}')
+
+		build.addObject(body)
+	else:
+		body.setExpression('.Placement.Rotation.Angle', f'{name}.Leg{index}ConnectorAngle{angle}')
+		body.Placement.Rotation.Axis = App.Vector(1.0, 0.0, 0.0)
+
+		body.setExpression('.Placement.Base.x', f'{name}.Leg{index}ConnectorX')
+		body.setExpression('.Placement.Base.y', f'{name}.Leg{index}ConnectorY')
+		body.setExpression('.Placement.Base.z', f'{name}.Leg{index}ConnectorZ')
+
+		link = export['link']
+		export = export['part']
+		export.removeObject(link)
+
+		document.recompute()
+		part = newObject(self, objects, newPart(document))
+
+		part.addObject(link)
+		part.addObject(body)
+
+		export.addObject(part)
+
+	return object
+
+def newCone(sketch, index, geometry):
+	x = geometry['x']
+	y = geometry['y']
+	radius = geometry['radius']
+	height = geometry['height']
+
+	vectors = [
+		App.Vector(x, y, 0.0),
+		App.Vector(x + radius[0], y, 0.0),
+		App.Vector(x + radius[1], y + height, 0.0),
+		App.Vector(x, y + height, 0.0),
+	]
+
+	sketch.addGeometry([
+		Part.LineSegment(vectors[3], vectors[0]),
+		Part.LineSegment(vectors[0], vectors[1]),
+		Part.LineSegment(vectors[1], vectors[2]),
+		Part.LineSegment(vectors[2], vectors[3]),
+	], False)
+
+	sketch.addGeometry([
+		Part.LineSegment(vectors[3], vectors[0]),
+	], True)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Coincident', index, 2, index + 1, 1),
+		Sketcher.Constraint('Coincident', index + 1, 2, index + 2, 1),
+		Sketcher.Constraint('Coincident', index + 2, 2, index + 3, 1),
+		Sketcher.Constraint('Coincident', index + 3, 2, index, 1),
+		Sketcher.Constraint('Coincident', index, 1, index + 4, 1),
+		Sketcher.Constraint('Coincident', index, 2, index + 4, 2),
+		Sketcher.Constraint('Vertical', index),
+		Sketcher.Constraint('Horizontal', index + 1),
+		Sketcher.Constraint('Horizontal', index + 3),
+	])
+
+	return index + 4
+
+def newConeExternal(sketch, index, geometry, offset = 0):
+	for plane in geometry:
+		sketch.addExternal(plane.Name, 'Plane')
+
+	sketch.addConstraint([
+		Sketcher.Constraint('PointOnObject', index, 1, offset - 4),
+		Sketcher.Constraint('PointOnObject', index, 1, offset - 3),
+		Sketcher.Constraint('PointOnObject', index, 2, -1),
+		Sketcher.Constraint('PointOnObject', index + 1, 2, offset - 5),
+		Sketcher.Constraint('PointOnObject', index + 2, 2, offset - 6),
+	])
+
+	return offset - 4
+
+def newConnector(self, objects, document, cone, cylinder, index, part):
+	body = newObject(self, objects, newBody(document), True)
+	origin = getOrigin(body)
+
+	name = getObjectName(cone, 0)
+	height = newObject(self, objects, newPlane(body, [(getYZPlane(origin), '')], {
+		'z': f'{name}.InHeight',
+	}))
+
+	plane = newObject(self, objects, newPlane(body, [(getXZPlane(origin), '')], {
+		'z': f'-{name}.InRadius1',
+	}))
+
+	radius = newObject(self, objects, newPlane(body, [(getXZPlane(origin), '')], {
+		'z': f'-{name}.InRadius2',
+	}))
+
+	document.recompute()
+	sketch = newObject(self, objects, newSketch(body, getXYPlane(origin)))
+
+	sketch.addExternal(height.Name, 'Plane')
+	sketch.addExternal(plane.Name, 'Plane')
+	sketch.addExternal(radius.Name, 'Plane')
+
+	vectors = [
+		App.Vector(0.0, 0.0, 0.0),
+		App.Vector(cone.In['Height'], 0.0, 0.0),
+		App.Vector(cone.In['Height'], cone.In['Radius1'], 0.0),
+		App.Vector(0.0, cone.In['Radius2'], 0.0),
+	]
+
+	sketch.addGeometry([
+		Part.LineSegment(vectors[0], vectors[1]),
+		Part.LineSegment(vectors[1], vectors[2]),
+		Part.LineSegment(vectors[2], vectors[3]),
+		Part.LineSegment(vectors[3], vectors[0]),
+		Part.LineSegment(vectors[0], vectors[1]),
+	], False)
+
+	sketch.toggleConstruction(4)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Horizontal', 0),
+		Sketcher.Constraint('Vertical', 1),
+		Sketcher.Constraint('Vertical', 3),
+		Sketcher.Constraint('Coincident', 0, 1, -1, 1),
+		Sketcher.Constraint('Coincident', 0, 2, 1, 1),
+		Sketcher.Constraint('Coincident', 1, 2, 2, 1),
+		Sketcher.Constraint('Coincident', 2, 2, 3, 1),
+		Sketcher.Constraint('Coincident', 3, 2, 0, 1),
+		Sketcher.Constraint('Coincident', 4, 1, 0, 1),
+		Sketcher.Constraint('Coincident', 4, 2, 0, 2),
+		Sketcher.Constraint('PointOnObject', 0, 2, -3),
+		Sketcher.Constraint('PointOnObject', 1, 2, -4),
+		Sketcher.Constraint('PointOnObject', 2, 2, -5),
+	])
+
+	revolution = newObject(self, objects, newRevolution(body, sketch, (sketch, ['Axis0'])))
+
+	radius = newObject(self, objects, newPlane(body, [(getXZPlane(origin), '')], {
+		'z': f'-{name}.OutRadius1',
+	}))
+
+	value = radius.Name
+
+	plane = newObject(self, objects, newPlane(body, [(height, '')], {
+		'z': f'{getObjectName(cylinder, 0)}.Tolerance',
+	}))
+
+	document.recompute()
+	sketch = newObject(self, objects, newSketch(body, getXYPlane(origin)))
+
+	sketch.addExternal(height.Name, 'Plane')
+	sketch.addExternal(plane.Name, 'Plane')
+	sketch.addExternal(radius.Name, 'Plane')
+
+	radius = cone.Out['Radius1']
+
+	x = quantity(f'{vectors[1].x} mm') + cylinder.Tolerance
+	y = radius + cylinder.Tolerance
+
+	width = x + radius
+
+	sketch.addGeometry([
+		Part.LineSegment(vectors[1], App.Vector(x, 0.0, 0.0)),
+		Part.ArcOfCircle(Part.Circle(App.Vector(x, radius, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, 0.0),
+		Part.LineSegment(App.Vector(width, radius, 0.0), App.Vector(width, y, 0.0)),
+	], False)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Horizontal', 0),
+		Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+		Sketcher.Constraint('Tangent', 1, 2, 2, 1),
+		Sketcher.Constraint('PointOnObject', 0, 1, -1),
+		Sketcher.Constraint('PointOnObject', 0, 1, -3),
+		Sketcher.Constraint('PointOnObject', 0, 2, -4),
+		Sketcher.Constraint('PointOnObject', 1, 3, -5),
+		Sketcher.Constraint('Equal', 0, 2),
+		Sketcher.Constraint('Angle', 1, cylinder.exports[0][f'Leg{index}Angle']),
+	])
+
+	setConstraint(sketch, 8, cylinder.exports[0]['FullName'], [
+		f'Leg{index}Angle',
+	])
+
+	document.recompute()
+	object = [
+		newObject(self, objects, newPoint(body, [(sketch, 'Vertex3')], {}, 'Vertex')),
+		newObject(self, objects, newPoint(body, [(sketch, 'Vertex4')], {}, 'Vertex')),
+	]
+
+	vector = object[1]
+	object.append(newObject(self, objects, newPoint(body, [(vector, '')], {
+		'z': f'{name}.Tolerance',
+	})))
+
+	name = cylinder.exports[0]['FullName']
+	radius = part + 1
+	object.append(newObject(self, objects, newPoint(body, [(vector, '')], {
+		'x': f'{name}.Leg{index}X{radius}',
+		'y': f'{name}.Leg{index}Y{radius}',
+		'z': f'{name}.Leg{index}Z{radius}',
+	})))
+
+	for vector in object:
+		vector.Visibility = False
+	sketch.Visibility = False
+	document.recompute()
+
+	sketch = newObject(self, objects, newSketch(body, height))
+
+	radius = cone.In['Radius1']
+
+	sketch.addGeometry([
+		Part.Circle(App.Vector(0.0, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), radius),
+	], False)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Coincident', 0, 3, -1, 1),
+		Sketcher.Constraint('Radius', 0, radius),
+	])
+
+	name = getObjectName(cone, 0)
+	setConstraint(sketch, 1, name, [
+		'InRadius1',
+	])
+
+	pad = newObject(self, objects, newPad(body, sketch, plane))
+
+	height = newObject(self, objects, newPlane(body, [(getXYPlane(origin), '')], {
+		'z': f'{name}.InRadius1',
+	}))
+
+	sketch = newObject(self, objects, newSketch(body, plane))
+
+	sketch.addExternal(height.Name, 'Plane')
+	sketch.addExternal(value, 'Plane')
+
+	x = cone.Out['Radius1']
+
+	sketch.addGeometry([
+		Part.Circle(App.Vector(0.0, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), radius),
+		Part.LineSegment(App.Vector(x, 0.0, 0.0), App.Vector(x, radius, 0.0)),
+	], False)
+
+	sketch.toggleConstruction(1)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Vertical', 1),
+		Sketcher.Constraint('Tangent', 0, -3),
+		Sketcher.Constraint('Coincident', 0, 3, -1, 1),
+		Sketcher.Constraint('PointOnObject', 1, 1, -4),
+		Sketcher.Constraint('PointOnObject', 1, 1, -1),
+		Sketcher.Constraint('PointOnObject', 1, 2, -3),
+	])
+
+	name = cylinder.exports[0]['FullName']
+	revolution = newObject(self, objects, newRevolution(body, sketch, (sketch, ['Axis0'])))
+	revolution.setExpression('Angle', f'{name}.Leg{index}Angle')
+
+	plane = newObject(self, objects, newPlane(body, [(object[0], ''), (object[1], '')], {}, 'OZX'))
+
+	height = newObject(self, objects, newPlane(body, [(object[1], ''), (object[0], '')], {}, 'OZX'))
+
+	document.recompute()
+	sketch = newObject(self, objects, newSketch(body, plane))
+
+	sketch.addGeometry([
+		Part.Circle(App.Vector(0.0, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), radius),
+	], False)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Coincident', 0, 3, -1, 1),
+		Sketcher.Constraint('Radius', 0, radius),
+	])
+
+	name = getObjectName(cone, 0)
+	setConstraint(sketch, 1, name, [
+		'InRadius1',
+	])
+
+	pad = newObject(self, objects, newPad(body, sketch, height))
+
+	plane = newObject(self, objects, newPlane(body, [(height, '')], {
+		'z': f'-{name}.InHeight',
+	}))
+
+	offset = newObject(self, objects, newPlane(body, [(object[1], ''), (object[2], ''), (object[0], '')], {}, 'OXY'))
+
+	radius = newObject(self, objects, newPlane(body, [(offset, '')], {
+		'z': f'{name}.InRadius1',
+	}))
+
+	width = newObject(self, objects, newPlane(body, [(offset, '')], {
+		'z': f'{name}.InRadius2',
+	}))
+
+	document.recompute()
+	sketch = newObject(self, objects, newSketch(body, getXYPlane(origin)))
+
+	sketch.addExternal(height.Name, 'Plane')
+	sketch.addExternal(plane.Name, 'Plane')
+	sketch.addExternal(offset.Name, 'Plane')
+	sketch.addExternal(radius.Name, 'Plane')
+	sketch.addExternal(width.Name, 'Plane')
+
+	vectors = [
+		App.Vector(0.0, 0.0, 0.0),
+		App.Vector(cone.In['Height'], 0.0, 0.0),
+		App.Vector(cone.In['Height'], cone.In['Radius1'], 0.0),
+		App.Vector(0.0, cone.In['Radius2'], 0.0),
+	]
+
+	sketch.addGeometry([
+		Part.LineSegment(vectors[0], vectors[1]),
+		Part.LineSegment(vectors[1], vectors[2]),
+		Part.LineSegment(vectors[2], vectors[3]),
+		Part.LineSegment(vectors[3], vectors[0]),
+		Part.LineSegment(vectors[0], vectors[1]),
+	], False)
+
+	sketch.toggleConstruction(4)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Coincident', 0, 2, 1, 1),
+		Sketcher.Constraint('Coincident', 1, 2, 2, 1),
+		Sketcher.Constraint('Coincident', 2, 2, 3, 1),
+		Sketcher.Constraint('Coincident', 3, 2, 0, 1),
+		Sketcher.Constraint('Coincident', 4, 1, 0, 1),
+		Sketcher.Constraint('Coincident', 4, 2, 0, 2),
+		Sketcher.Constraint('PointOnObject', 0, 1, -5),
+		Sketcher.Constraint('PointOnObject', 0, 1, -4),
+		Sketcher.Constraint('PointOnObject', 1, 1, -5),
+		Sketcher.Constraint('PointOnObject', 1, 1, -3),
+		Sketcher.Constraint('PointOnObject', 2, 1, -6),
+		Sketcher.Constraint('PointOnObject', 2, 1, -3),
+		Sketcher.Constraint('PointOnObject', 3, 1, -7),
+		Sketcher.Constraint('PointOnObject', 3, 1, -4),
+	])
+
+	revolution = newObject(self, objects, newRevolution(body, sketch, (sketch, ['Axis0'])))
+
+	height = newObject(self, objects, newPlane(body, [(object[1], ''), (object[0], ''), (object[3], '')], {}, 'OZX'))
+
+	document.recompute()
+	sketch = newObject(self, objects, newSketch(body, height))
+
+	offset = cone.Connector['Radius1']
+	radius = cone.Connector['Radius2']
+	width = cone.Connector['Length'] / 2.0
+
+	x = offset - width
+	y = width - radius
+
+	sketch.addGeometry([
+		Part.ArcOfCircle(Part.Circle(App.Vector(x, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), offset), pi / 2.0, -pi / 2.0),
+		Part.LineSegment(App.Vector(x, -offset, 0.0), App.Vector(y, -radius, 0.0)),
+		Part.ArcOfCircle(Part.Circle(App.Vector(y, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, pi / 2.0),
+		Part.LineSegment(App.Vector(y, radius, 0.0), App.Vector(x, offset, 0.0)),
+		Part.LineSegment(App.Vector(-width, 0.0, 0.0), App.Vector(width, 0.0, 0.0)),
+	], False)
+
+	sketch.toggleConstruction(4)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Horizontal', 4),
+		Sketcher.Constraint('Tangent', 0, 1, 3, 2),
+		Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+		Sketcher.Constraint('Tangent', 2, 1, 1, 2),
+		Sketcher.Constraint('Tangent', 2, 2, 3, 1),
+		Sketcher.Constraint('PointOnObject', 0, 3, -1),
+		Sketcher.Constraint('PointOnObject', 2, 3, -1),
+		Sketcher.Constraint('PointOnObject', 4, 1, 0),
+		Sketcher.Constraint('PointOnObject', 4, 2, 2),
+		Sketcher.Constraint('Symmetric', 4, 1, 4, 2, -1, 1),
+		Sketcher.Constraint('Radius', 0, offset),
+		Sketcher.Constraint('Radius', 2, radius),
+		Sketcher.Constraint('Distance', 4, 1, 4, 2, cone.Connector['Length']),
+	])
+
+	setConstraint(sketch, 10, name, [
+		'ConnectorRadius1',
+		'ConnectorRadius2',
+		'ConnectorLength',
+	])
+
+	plane = newObject(self, objects, newPlane(body, [(height, '')], {
+		'z': f'-{name}.InHeight',
+	}))
+
+	value = sketch
+
+	document.recompute()
+	name = sketch.Name
+	sketch = newObject(self, objects, newSketch(body, plane))
+
+	sketch.addExternal(name, 'Edge1')
+	sketch.addExternal(name, 'Edge3')
+
+	width = cone.Connector['Offset']
+
+	offset += width
+	radius += width
+
+	sketch.addGeometry([
+		Part.ArcOfCircle(Part.Circle(App.Vector(x, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), offset), pi / 2.0, -pi / 2.0),
+		Part.LineSegment(App.Vector(x, -offset, 0.0), App.Vector(y, -radius, 0.0)),
+		Part.ArcOfCircle(Part.Circle(App.Vector(y, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, pi / 2.0),
+		Part.LineSegment(App.Vector(y, radius, 0.0), App.Vector(x, offset, 0.0)),
+		Part.LineSegment(App.Vector(0.0, 0.0, 0.0), App.Vector(x, offset, 0.0)),
+	], False)
+
+	sketch.toggleConstruction(4)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Tangent', 0, 1, 3, 2),
+		Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+		Sketcher.Constraint('Tangent', 2, 1, 1, 2),
+		Sketcher.Constraint('Tangent', 2, 2, 3, 1),
+		Sketcher.Constraint('Coincident', 0, 3, -3, 3),
+		Sketcher.Constraint('Coincident', 2, 3, -4, 3),
+		Sketcher.Constraint('Coincident', 4, 1, -3, 1),
+		Sketcher.Constraint('Coincident', 4, 2, 0, 1),
+		Sketcher.Constraint('Perpendicular', -3, 4),
+		Sketcher.Constraint('Distance', 4, 1, 4, 2, width),
+	])
+
+	name = getObjectName(cone, 0)
+	setConstraint(sketch, 9, name, [
+		'ConnectorOffset',
+	])
+
+	subtractiveLoft = newObject(self, objects, newSubtractiveLoft(body, sketch, [(value, [''])]))
+
+	vector = newObject(self, objects, newPoint(body, [(getXYPlane(origin), '')], {}))
+
+	object = newObject(self, objects, newPoint(body, [(vector, '')], {
+		'x': f'{name}.InHeight',
+	}))
+
+	name = cylinder.exports[0]['FullName']
+	object = [
+		vector,
+		object,
+		newObject(self, objects, newPoint(body, [(object, '')], {
+			'x': f'{name}.Leg{index}X{part}',
+			'y': f'{name}.Leg{index}Y{part}',
+			'z': f'{name}.Leg{index}Z{part}',
+		})),
+	]
+
+	for vector in object:
+		vector.Visibility = False
+	document.recompute()
+
+	height = newObject(self, objects, newPlane(body, [(object[1], ''), (object[0], ''), (object[2], '')], {}, 'OZX'))
+
+	name = getObjectName(cone, 0)
+	plane = newObject(self, objects, newPlane(body, [(height, '')], {
+		'z': f'{name}.InHeight',
+	}))
+
+	document.recompute()
+	sketch = newObject(self, objects, newSketch(body, height))
+
+	offset = cone.Connector['Radius1']
+	radius = cone.Connector['Radius2']
+	width = cone.Connector['Length'] / 2.0
+
+	sketch.addGeometry([
+		Part.ArcOfCircle(Part.Circle(App.Vector(x, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), offset), pi / 2.0, -pi / 2.0),
+		Part.LineSegment(App.Vector(x, -offset, 0.0), App.Vector(y, -radius, 0.0)),
+		Part.ArcOfCircle(Part.Circle(App.Vector(y, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, pi / 2.0),
+		Part.LineSegment(App.Vector(y, radius, 0.0), App.Vector(x, offset, 0.0)),
+		Part.LineSegment(App.Vector(-width, 0.0, 0.0), App.Vector(width, 0.0, 0.0)),
+	], False)
+
+	sketch.toggleConstruction(4)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Horizontal', 4),
+		Sketcher.Constraint('Tangent', 0, 1, 3, 2),
+		Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+		Sketcher.Constraint('Tangent', 2, 1, 1, 2),
+		Sketcher.Constraint('Tangent', 2, 2, 3, 1),
+		Sketcher.Constraint('PointOnObject', 0, 3, -1),
+		Sketcher.Constraint('PointOnObject', 2, 3, -1),
+		Sketcher.Constraint('PointOnObject', 4, 1, 0),
+		Sketcher.Constraint('PointOnObject', 4, 2, 2),
+		Sketcher.Constraint('Symmetric', 4, 1, 4, 2, -1, 1),
+		Sketcher.Constraint('Radius', 0, offset),
+		Sketcher.Constraint('Radius', 2, radius),
+		Sketcher.Constraint('Distance', 4, 1, 4, 2, cone.Connector['Length']),
+	])
+
+	setConstraint(sketch, 10, name, [
+		'ConnectorRadius1',
+		'ConnectorRadius2',
+		'ConnectorLength',
+	])
+
+	value = sketch
+
+	document.recompute()
+	name = sketch.Name
+	sketch = newObject(self, objects, newSketch(body, plane))
+
+	sketch.addExternal(name, 'Edge1')
+	sketch.addExternal(name, 'Edge3')
+
+	width = cone.Connector['Offset']
+
+	offset += width
+	radius += width
+
+	sketch.addGeometry([
+		Part.ArcOfCircle(Part.Circle(App.Vector(x, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), offset), pi / 2.0, -pi / 2.0),
+		Part.LineSegment(App.Vector(x, -offset, 0.0), App.Vector(y, -radius, 0.0)),
+		Part.ArcOfCircle(Part.Circle(App.Vector(y, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, pi / 2.0),
+		Part.LineSegment(App.Vector(y, radius, 0.0), App.Vector(x, offset, 0.0)),
+		Part.LineSegment(App.Vector(0.0, 0.0, 0.0), App.Vector(x, offset, 0.0)),
+	], False)
+
+	sketch.toggleConstruction(4)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Tangent', 0, 1, 3, 2),
+		Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+		Sketcher.Constraint('Tangent', 2, 1, 1, 2),
+		Sketcher.Constraint('Tangent', 2, 2, 3, 1),
+		Sketcher.Constraint('Coincident', 0, 3, -3, 3),
+		Sketcher.Constraint('Coincident', 2, 3, -4, 3),
+		Sketcher.Constraint('Coincident', 4, 1, -3, 1),
+		Sketcher.Constraint('Coincident', 4, 2, 0, 1),
+		Sketcher.Constraint('Perpendicular', -3, 4),
+		Sketcher.Constraint('Distance', 4, 1, 4, 2, width),
+	])
+
+	name = getObjectName(cone, 0)
+	setConstraint(sketch, 9, name, [
+		'ConnectorOffset',
+	])
+
+	subtractiveLoft = newObject(self, objects, newSubtractiveLoft(body, sketch, [(value, [''])]))
+	document.recompute()
+
+	return body
+
+def newGroove(body, sketch, axis = None, name = 'Groove'):
+	groove = body.newObject('PartDesign::Groove', name)
+	groove.Profile = (sketch, [''])
+
+	if axis is None:
+		groove.ReferenceAxis = (sketch, ['V_Axis'])
+	else:
+		groove.ReferenceAxis = axis
+
+	groove.Angle = 360.0
+	groove.Angle2 = 60.0
+
+	groove.Midplane = 0
+	groove.Reversed = 0
+	groove.Type = 0
+	groove.UpToFace = None
+
+	sketch.Visibility = False
+
+	return groove
+
+def newLeg(self, objects, document, spreadsheet, servo, cone, cylinder, index):
+	body = newObject(self, objects, newBody(document), True)
+	origin = getOrigin(body)
+
+	name = getObjectName(cylinder, 0)
+	height = newObject(self, objects, newPlane(body, [(getXYPlane(origin), '')], {
+		'z': f'{name}.Height',
+	}))
+
+	name = cone.exports[0]['FullName']
+	offset = newObject(self, objects, newPlane(body, [(height, '')], {
+		'z': f'{name}.LegLengthY',
+	}))
+
+	name = getObjectName(cone, 0)
+	plane = newObject(self, objects, newPlane(body, [(offset, '')], {
+		'z': f'{name}.Tolerance',
+	}))
+
+	name = spreadsheet.getName()
+	y = newObject(self, objects, newPlane(body, [(plane, '')], {
+		'z': f'{name}.Height',
+	}))
+
+	name = servo.exports[0]['FullName']
+	object = newObject(self, objects, newPlane(body, [(getYZPlane(origin), '')], {
+		'z': f'{name}.Diameter / 2',
+	}))
+
+	name = getObjectName(cone, 0)
+	radius = newObject(self, objects, newPlane(body, [(object, '')], {
+		'z': f'{name}.LegOffset1',
+	}))
+
+	width = newObject(self, objects, newPlane(body, [(radius, '')], {
+		'z': f'{name}.LegOffset2',
+	}))
+
+	name = cylinder.exports[0]['FullName']
+	x = newObject(self, objects, newPlane(body, [(width, '')], {
+		'z': f'{name}.Leg{index}Length',
+	}))
+
+	document.recompute()
+	sketch = newObject(self, objects, newSketch(body, getXZPlane(origin)))
+
+	sketch.addExternal(width.Name, 'Plane')
+	sketch.addExternal(y.Name, 'Plane')
+
+	parameters = {
+		'x': -servo.exports[0]['Diameter'] / 2.0 - cone.Leg['Offset1'] - cone.Leg['Offset2'],
+		'y': cylinder.Height + cone.exports[0]['LegLengthY'] + cone.Tolerance + self.Height,
+		'fillet': self.Fillet['2'],
+		'radius': self.Fillet['1'],
+	}
+
+	vectors = [
+		App.Vector(0.0, 0.0, 0.0),
+		App.Vector(0.0, parameters['y'], 0.0),
+		App.Vector(parameters['fillet'] + parameters['x'], parameters['y'], 0.0),
+		App.Vector(parameters['x'], parameters['y'] - parameters['fillet'], 0.0),
+		App.Vector(parameters['x'], parameters['radius'], 0.0),
+		App.Vector(parameters['radius'] + parameters['x'], 0.0, 0.0),
+	]
+
+	sketch.addGeometry([
+		Part.LineSegment(vectors[0], vectors[1]),
+		Part.LineSegment(vectors[1], vectors[2]),
+		Part.ArcOfCircle(Part.Circle(App.Vector(vectors[2].x, vectors[3].y, 0.0), App.Vector(0.0, 0.0, 1.0), parameters['fillet']), pi / 2.0, pi),
+		Part.LineSegment(vectors[3], vectors[4]),
+		Part.ArcOfCircle(Part.Circle(App.Vector(vectors[5].x, vectors[4].y, 0.0), App.Vector(0.0, 0.0, 1.0), parameters['radius']), pi, -pi / 2.0),
+		Part.LineSegment(vectors[5], vectors[0]),
+	], False)
+
+	sketch.addGeometry([
+		Part.LineSegment(vectors[0], vectors[3]),
+		Part.LineSegment(vectors[0], App.Vector(-vectors[3].x, vectors[3].y, 0.0)),
+	], True)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Horizontal', 1),
+		Sketcher.Constraint('Horizontal', 5),
+		Sketcher.Constraint('Horizontal', 6, 2, 7, 2),
+		Sketcher.Constraint('Vertical', 0),
+		Sketcher.Constraint('Vertical', 3),
+		Sketcher.Constraint('Tangent', 2, 1, 1, 2),
+		Sketcher.Constraint('Tangent', 2, 2, 3, 1),
+		Sketcher.Constraint('Tangent', 4, 1, 3, 2),
+		Sketcher.Constraint('Tangent', 4, 2, 5, 1),
+		Sketcher.Constraint('Coincident', 0, 1, -1, 1),
+		Sketcher.Constraint('Coincident', 0, 2, 1, 1),
+		Sketcher.Constraint('Coincident', 5, 2, 0, 1),
+		Sketcher.Constraint('Coincident', 6, 1, -1, 1),
+		Sketcher.Constraint('Coincident', 6, 2, 3, 1),
+		Sketcher.Constraint('Coincident', 7, 1, -1, 1),
+		Sketcher.Constraint('PointOnObject', 0, 2, -4),
+		Sketcher.Constraint('PointOnObject', 7, 2, -3),
+		Sketcher.Constraint('Equal', 6, 7),
+		Sketcher.Constraint('Radius', 2, parameters['fillet']),
+		Sketcher.Constraint('Radius', 4, parameters['radius']),
+	])
+
+	setConstraint(sketch, 18, spreadsheet, [
+		'Fillet2',
+		'Fillet1',
+	])
+
+	revolution = newObject(self, objects, newRevolution(body, sketch))
+
+	binder = newObject(self, objects, newBinder(body, [(sketch, '')]))
+
+	sketch = newObject(self, objects, newSketch(body, getYZPlane(origin)))
+
+	sketch.addExternal(y.Name, 'Plane')
+
+	parameters['radius'] = parameters['y'] / 2.0
+
+	sketch.addGeometry([
+		Part.Circle(App.Vector(0.0, parameters['radius'], 0.0), App.Vector(0.0, 0.0, 1.0), parameters['radius']),
+	], False)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Tangent', 0, -1),
+		Sketcher.Constraint('Tangent', 0, -3),
+		Sketcher.Constraint('PointOnObject', 0, 3, -2),
+	])
+
+	pad = newObject(self, objects, newPad(body, sketch, width))
+
+	document.recompute()
+	name = sketch.Name
+	sketch = newObject(self, objects, newSketch(body, width))
+
+	sketch.addExternal(name, 'Edge1')
+
+	sketch.addGeometry([
+		Part.Circle(App.Vector(0.0, parameters['radius'], 0.0), App.Vector(0.0, 0.0, 1.0), parameters['radius']),
+	], False)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Coincident', 0, 3, -3, 3),
+		Sketcher.Constraint('Equal', 0, -3),
+	])
+
+	vector = sketch
+	sketch = newObject(self, objects, newSketch(body, x))
+
+	parameters['radius'] = cone.Out['Radius1']
+
+	sketch.addGeometry([
+		Part.Circle(App.Vector(0.0, parameters['radius'], 0.0), App.Vector(0.0, 0.0, 1.0), parameters['radius']),
+	], False)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Tangent', 0, -1),
+		Sketcher.Constraint('PointOnObject', 0, 3, -2),
+		Sketcher.Constraint('Radius', 0, parameters['radius']),
+	])
+
+	name = getObjectName(cone, 0)
+	setConstraint(sketch, 2, name, [
+		'OutRadius1',
+	])
+
+	document.recompute()
+	additiveLoft = newObject(self, objects, newAdditiveLoft(body, vector, [(sketch, [''])]))
+
+	sketch = newObject(self, objects, newSketch(body, getXZPlane(origin)))
+
+	sketch.addExternal(height.Name, 'Plane')
+	sketch.addExternal(object.Name, 'Plane')
+	sketch.addExternal(y.Name, 'Plane')
+
+	parameters['x'] = servo.exports[0]['Diameter'] / 2.0
+
+	vectors = [
+		App.Vector(0.0, cylinder.Height, 0.0),
+		App.Vector(parameters['x'] - parameters['fillet'], cylinder.Height, 0.0),
+		App.Vector(parameters['x'], cylinder.Height + parameters['fillet'], 0.0),
+		App.Vector(parameters['x'], parameters['y'] - parameters['fillet'], 0.0),
+		App.Vector(parameters['x'] + parameters['fillet'], parameters['y'], 0.0),
+		App.Vector(0.0, parameters['y'], 0.0),
+	]
+
+	sketch.addGeometry([
+		Part.LineSegment(vectors[0], vectors[1]),
+		Part.ArcOfCircle(Part.Circle(App.Vector(vectors[1].x, vectors[2].y, 0.0), App.Vector(0.0, 0.0, 1.0), parameters['fillet']), -pi / 2.0, 0.0),
+		Part.LineSegment(vectors[2], vectors[3]),
+		Part.ArcOfCircle(Part.Circle(App.Vector(vectors[4].x, vectors[3].y, 0.0), App.Vector(0.0, 0.0, 1.0), parameters['fillet']), pi / 2.0, pi),
+		Part.LineSegment(vectors[4], vectors[5]),
+		Part.LineSegment(vectors[5], vectors[0]),
+	], False)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Horizontal', 0),
+		Sketcher.Constraint('Horizontal', 4),
+		Sketcher.Constraint('Vertical', 2),
+		Sketcher.Constraint('Vertical', 5),
+		Sketcher.Constraint('Tangent', 1, 1, 0, 2),
+		Sketcher.Constraint('Tangent', 1, 2, 2, 1),
+		Sketcher.Constraint('Tangent', 3, 1, 4, 1),
+		Sketcher.Constraint('Tangent', 3, 2, 2, 2),
+		Sketcher.Constraint('Coincident', 4, 2, 5, 1),
+		Sketcher.Constraint('Coincident', 5, 2, 0, 1),
+		Sketcher.Constraint('PointOnObject', 0, 1, -3),
+		Sketcher.Constraint('PointOnObject', 0, 1, -2),
+		Sketcher.Constraint('PointOnObject', 4, 2, -5),
+		Sketcher.Constraint('PointOnObject', 2, 2, -4),
+		Sketcher.Constraint('Equal', 1, 3),
+		Sketcher.Constraint('Radius', 1, parameters['fillet']),
+	])
+
+	setConstraint(sketch, 15, spreadsheet, [
+		'Fillet2',
+	])
+
+	groove = newObject(self, objects, newGroove(body, sketch))
+
+	sketch = newObject(self, objects, newSketch(body, getXZPlane(origin)))
+
+	sketch.addExternal(offset.Name, 'Plane')
+	sketch.addExternal(plane.Name, 'Plane')
+	sketch.addExternal(radius.Name, 'Plane')
+
+	parameters['radius'] = cone.Leg['Radius'] + cone.Tolerance
+	parameters['x'] = servo.exports[0]['Diameter'] / 2.0 + cone.Leg['Offset1'] - cone.Leg['Radius']
+	parameters['y'] = cylinder.Height + cone.exports[0]['LegLengthY'] - cone.Leg['Radius']
+
+	vectors = [
+		App.Vector(0.0, parameters['y'] - parameters['radius'], 0.0),
+		App.Vector(parameters['x'], parameters['y'] - parameters['radius'], 0.0),
+		App.Vector(parameters['x'], parameters['y'] + parameters['radius'], 0.0),
+		App.Vector(0.0, parameters['y'] + parameters['radius'], 0.0),
+		App.Vector(parameters['x'], parameters['y'], 0.0),
+		App.Vector(parameters['x'] + cone.Leg['Radius'], parameters['y'], 0.0),
+	]
+
+	sketch.addGeometry([
+		Part.LineSegment(vectors[0], vectors[1]),
+		Part.ArcOfCircle(Part.Circle(App.Vector(vectors[4].x, vectors[4].y, 0.0), App.Vector(0.0, 0.0, 1.0), parameters['radius']), -pi / 2.0, pi / 2.0),
+		Part.LineSegment(vectors[2], vectors[3]),
+		Part.LineSegment(vectors[3], vectors[0]),
+	], False)
+
+	sketch.addGeometry([
+		Part.LineSegment(vectors[4], vectors[5]),
+		Part.ArcOfCircle(Part.Circle(App.Vector(vectors[4].x, vectors[4].y, 0.0), App.Vector(0.0, 0.0, 1.0), cone.Leg['Radius']), -pi / 2.0, pi / 2.0),
+	], True)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Horizontal', 0),
+		Sketcher.Constraint('Horizontal', 2),
+		Sketcher.Constraint('Horizontal', 4),
+		Sketcher.Constraint('Vertical', 3),
+		Sketcher.Constraint('Vertical', 1, 1, 5, 1),
+		Sketcher.Constraint('Vertical', 1, 2, 5, 2),
+		Sketcher.Constraint('Tangent', 1, 1, 0, 2),
+		Sketcher.Constraint('Tangent', 1, 2, 2, 1),
+		Sketcher.Constraint('Coincident', 1, 3, 5, 3),
+		Sketcher.Constraint('Coincident', 2, 2, 3, 1),
+		Sketcher.Constraint('Coincident', 3, 2, 0, 1),
+		Sketcher.Constraint('Coincident', 4, 1, 1, 3),
+		Sketcher.Constraint('PointOnObject', 0, 1, -2),
+		Sketcher.Constraint('PointOnObject', 2, 2, -4),
+		Sketcher.Constraint('PointOnObject', 4, 2, -5),
+		Sketcher.Constraint('PointOnObject', 4, 2, 5),
+		Sketcher.Constraint('PointOnObject', 5, 2, -3),
+		Sketcher.Constraint('Radius', 5, cone.Leg['Radius']),
+	])
+
+	setConstraint(sketch, 17, name, [
+		'LegRadius',
+	])
+
+	groove = newObject(self, objects, newGroove(body, sketch))
+
+	groove = newObject(self, objects, newGroove(body, binder, (getZAxis(origin), [''])))
+	groove.Midplane = 1
+
+	name = spreadsheet.getName()
+	groove.setExpression('Angle', f'360 deg - {name}.Angle')
+
+	sketch = newObject(self, objects, newSketch(body, getXYPlane(origin)))
+
+	sketch.addGeometry([
+		Part.Circle(App.Vector(0.0, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), self.Radius)
+	], False)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Coincident', 0, 3, -1, 1),
+		Sketcher.Constraint('Radius', 0, self.Radius),
+	])
+
+	setConstraint(sketch, 1, name, [
+		'Radius',
+	])
+
+	pad = newObject(self, objects, newPad(body, sketch, height))
+
+	binder = newObject(self, objects, newBinder(body, [(getObject(servo, 3), '')]))
+
+	name = getObjectName(cone, 0)
+	binder.setExpression('Offset', f'{name}.Tolerance')
+
+	pocket = newObject(self, objects, newPocket(body, binder))
+	pocket.ReferenceAxis = None
+
+	height = newObject(self, objects, newPlane(body, [(getXYPlane(origin), '')], {
+		'z': f'{name}.OutRadius1',
+	}))
+
+	offset = newObject(self, objects, newPlane(body, [(height, '')], {
+		'z': f'{name}.InRadius1',
+	}))
+
+	plane = newObject(self, objects, newPlane(body, [(height, '')], {
+		'z': f'{name}.InRadius2',
+	}))
+
+	y = newObject(self, objects, newPlane(body, [(x, '')], {
+		'z': f'-{name}.InHeight',
+	}))
+
+	document.recompute()
+	sketch = newObject(self, objects, newSketch(body, getXZPlane(origin)))
+
+	sketch.addExternal(height.Name, 'Plane')
+	sketch.addExternal(offset.Name, 'Plane')
+	sketch.addExternal(plane.Name, 'Plane')
+	sketch.addExternal(x.Name, 'Plane')
+	sketch.addExternal(y.Name, 'Plane')
+
+	parameters = {
+		'x': servo.exports[0]['Diameter'] / 2.0 + cone.Leg['Offset1'] + cone.Leg['Offset2'] + cylinder.exports[0][f'Leg{index}Length'],
+		'y': cone.Out['Radius1'],
+	}
+
+	vectors = [
+		App.Vector(parameters['x'] - cone.In['Height'], parameters['y'], 0.0),
+		App.Vector(parameters['x'], parameters['y'], 0.0),
+		App.Vector(parameters['x'], parameters['y'] + cone.In['Radius1'], 0.0),
+		App.Vector(parameters['x'] - cone.In['Height'], parameters['y'] + cone.In['Radius2'], 0.0),
+	]
+
+	sketch.addGeometry([
+		Part.LineSegment(vectors[0], vectors[1]),
+		Part.LineSegment(vectors[1], vectors[2]),
+		Part.LineSegment(vectors[2], vectors[3]),
+		Part.LineSegment(vectors[3], vectors[0]),
+		Part.LineSegment(vectors[0], vectors[1]),
+	], False)
+
+	sketch.toggleConstruction(4)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Horizontal', 0),
+		Sketcher.Constraint('Vertical', 3),
+		Sketcher.Constraint('Coincident', 0, 2, 1, 1),
+		Sketcher.Constraint('Coincident', 1, 2, 2, 1),
+		Sketcher.Constraint('Coincident', 2, 2, 3, 1),
+		Sketcher.Constraint('Coincident', 3, 2, 0, 1),
+		Sketcher.Constraint('Coincident', 4, 1, 0, 1),
+		Sketcher.Constraint('Coincident', 4, 2, 0, 2),
+		Sketcher.Constraint('PointOnObject', 0, 1, -3),
+		Sketcher.Constraint('PointOnObject', 0, 1, -7),
+		Sketcher.Constraint('PointOnObject', 1, 1, -6),
+		Sketcher.Constraint('PointOnObject', 2, 1, -4),
+		Sketcher.Constraint('PointOnObject', 2, 1, -6),
+		Sketcher.Constraint('PointOnObject', 3, 1, -5),
+	])
+
+	groove = newObject(self, objects, newGroove(body, sketch, (sketch, ['Axis0'])))
+
+	vector = newObject(self, objects, newPoint(body, [(x, '')], {
+		'y': f'{name}.OutRadius1',
+	}))
+
+	y = newObject(self, objects, newPoint(body, [(vector, '')], {
+		'z': f'-{name}.InHeight',
+	}))
+
+	name = getObjectName(cylinder, 0)
+	x = newObject(self, objects, newPoint(body, [(vector, '')], {
+		'x': f'cos({name}.Angle)',
+		'y': f'sin({name}.Angle)',
+	}))
+
+	vector.Visibility = False
+	y.Visibility = False
+	x.Visibility = False
+
+	document.recompute()
+	x = newObject(self, objects, newPlane(body, [(vector, ''), (y, ''), (x, '')], {}, 'OZX'))
+
+	name = getObjectName(cone, 0)
+	y = newObject(self, objects, newPlane(body, [(x, '')], {
+		'z': f'{name}.InHeight',
+	}))
+
+	document.recompute()
+	sketch = newObject(self, objects, newSketch(body, x))
+
+	offset = cone.Connector['Radius1']
+	radius = cone.Connector['Radius2']
+	width = cone.Connector['Length'] / 2.0
+
+	height = offset - width
+	plane = width - radius
+
+	sketch.addGeometry([
+		Part.ArcOfCircle(Part.Circle(App.Vector(height, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), offset), pi / 2.0, -pi / 2.0),
+		Part.LineSegment(App.Vector(height, -offset, 0.0), App.Vector(plane, -radius, 0.0)),
+		Part.ArcOfCircle(Part.Circle(App.Vector(plane, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, pi / 2.0),
+		Part.LineSegment(App.Vector(plane, radius, 0.0), App.Vector(height, offset, 0.0)),
+		Part.LineSegment(App.Vector(-width, 0.0, 0.0), App.Vector(width, 0.0, 0.0)),
+	], False)
+
+	sketch.toggleConstruction(4)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Horizontal', 4),
+		Sketcher.Constraint('Tangent', 0, 1, 3, 2),
+		Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+		Sketcher.Constraint('Tangent', 2, 1, 1, 2),
+		Sketcher.Constraint('Tangent', 2, 2, 3, 1),
+		Sketcher.Constraint('PointOnObject', 0, 3, -1),
+		Sketcher.Constraint('PointOnObject', 2, 3, -1),
+		Sketcher.Constraint('PointOnObject', 4, 1, 0),
+		Sketcher.Constraint('PointOnObject', 4, 2, 2),
+		Sketcher.Constraint('Symmetric', 4, 1, 4, 2, -1, 1),
+		Sketcher.Constraint('Radius', 0, offset),
+		Sketcher.Constraint('Radius', 2, radius),
+		Sketcher.Constraint('Distance', 4, 1, 4, 2, cone.Connector['Length']),
+	])
+
+	setConstraint(sketch, 10, name, [
+		'ConnectorRadius1',
+		'ConnectorRadius2',
+		'ConnectorLength',
+	])
+
+	value = sketch
+
+	document.recompute()
+	name = sketch.Name
+	sketch = newObject(self, objects, newSketch(body, y))
+
+	sketch.addExternal(name, 'Edge1')
+	sketch.addExternal(name, 'Edge3')
+
+	width = cone.Connector['Offset']
+
+	offset += width
+	radius += width
+
+	sketch.addGeometry([
+		Part.ArcOfCircle(Part.Circle(App.Vector(height, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), offset), pi / 2.0, -pi / 2.0),
+		Part.LineSegment(App.Vector(height, -offset, 0.0), App.Vector(plane, -radius, 0.0)),
+		Part.ArcOfCircle(Part.Circle(App.Vector(plane, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, pi / 2.0),
+		Part.LineSegment(App.Vector(plane, radius, 0.0), App.Vector(height, offset, 0.0)),
+		Part.LineSegment(App.Vector(0.0, 0.0, 0.0), App.Vector(height, offset, 0.0)),
+	], False)
+
+	sketch.toggleConstruction(4)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Tangent', 0, 1, 3, 2),
+		Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+		Sketcher.Constraint('Tangent', 2, 1, 1, 2),
+		Sketcher.Constraint('Tangent', 2, 2, 3, 1),
+		Sketcher.Constraint('Coincident', 0, 3, -3, 3),
+		Sketcher.Constraint('Coincident', 2, 3, -4, 3),
+		Sketcher.Constraint('Coincident', 4, 1, -3, 1),
+		Sketcher.Constraint('Coincident', 4, 2, 0, 1),
+		Sketcher.Constraint('Perpendicular', -3, 4),
+		Sketcher.Constraint('Distance', 4, 1, 4, 2, width),
+	])
+
+	name = getObjectName(cone, 0)
+	setConstraint(sketch, 9, name, [
+		'ConnectorOffset',
+	])
+
+	additiveLoft = newObject(self, objects, newAdditiveLoft(body, sketch, [(value, [''])]))
+	document.recompute()
+
+	return body
+
+def newLink(document, object, name = 'Link'):
+	link = document.addObject('App::Link', name)
+	link.setLink(object)
+	link.Label = object.Name
+
+	return link
+
+def newMirrored(body, plane, name = 'Mirrored'):
+	mirrored = body.newObject('PartDesign::Mirrored', name)
+	mirrored.MirrorPlane = (plane, [''])
+	mirrored.Visibility = False
+
+	return mirrored
+
+def newPad(body, sketch, plane, name = 'Pad'):
+	pad = body.newObject('PartDesign::Pad', name)
+	pad.Profile = (sketch, [''])
+	pad.Length = 10.0
+	pad.ReferenceAxis = (sketch, ['N_Axis'])
+
+	pad.UseCustomVector = 0
+	pad.Direction = (0.0, 0.0, 1.0)
+	pad.AlongSketchNormal = 1
+	pad.Type = 3
+	pad.UpToFace = (plane, ['Plane'])
+
+	pad.Reversed = 0
+	pad.Midplane = 0
+	pad.Offset = 0.0
+
+	sketch.Visibility = False
+
+	return pad
+
+def newPart(document, name = 'Part'):
+	return document.addObject('App::Part', name)
+
+def newPlane(body, support, offset, mode = None, name = 'DatumPlane'):
+	plane = body.newObject('PartDesign::Plane', name)
+	plane.AttachmentSupport = support
+
+	if mode is None:
+		if len(support) == 2:
+			mode = 'ParallelPlane'
+		else:
+			mode = 'FlatFace'
+	plane.MapMode = mode
+
+	plane.AttachmentOffset = App.Placement(App.Vector(0.0, 0.0, 0.0), App.Rotation(0.0, 0.0, 0.0))
+	plane.MapReversed = False
+	plane.MapPathParameter = 0.0
+
+	for name in offset:
+		plane.setExpression(f'.AttachmentOffset.Base.{name}', offset[name])
+
+	plane.Visibility = False
+
+	return plane
+
+def newPocket(body, sketch, plane = None, name = 'Pocket'):
+	pocket = body.newObject('PartDesign::Pocket', name)
+	pocket.Profile = (sketch, [''])
+	pocket.Length = 5.0
+	pocket.ReferenceAxis = (sketch, ['N_Axis'])
+
+	pocket.UseCustomVector = 0
+	pocket.Direction = (0.0, 0.0, -1.0)
+	pocket.AlongSketchNormal = 1
+
+	if plane is None:
+		pocket.Type = 1
+		pocket.UpToFace = None
+		pocket.Midplane = 1
+	else:
+		pocket.Type = 3
+		pocket.UpToFace = (plane, ['Plane'])
+		pocket.Midplane = 0
+
+	pocket.Reversed = 0
+	pocket.Offset = 0.0
+
+	sketch.Visibility = False
+
+	return pocket
+
+def newPoint(body, support, offset, mode = 'ObjectOrigin', name = 'DatumPoint'):
+	point = body.newObject('PartDesign::Point', name)
+	point.AttachmentSupport = support
+	point.MapMode = mode
+
+	point.AttachmentOffset = App.Placement(App.Vector(0.0, 0.0, 0.0), App.Rotation(0.0, 0.0, 0.0))
+	point.MapReversed = False
+	point.MapPathParameter = 0.0
+
+	for name in offset:
+		point.setExpression(f'.AttachmentOffset.Base.{name}', offset[name])
+
+	return point
+
+def newRectangle(sketch, index, geometry):
+	x = geometry['x']
+	y = geometry['y']
+	width = geometry['width']
+	height = geometry['height']
+
+	vectors = [
+		App.Vector(x, y, 0.0),
+		App.Vector(x + width, y, 0.0),
+		App.Vector(x + width, y + height, 0.0),
+		App.Vector(x, y + height, 0.0),
+	]
+
+	sketch.addGeometry([
+		Part.LineSegment(vectors[3], vectors[0]),
+		Part.LineSegment(vectors[0], vectors[1]),
+		Part.LineSegment(vectors[1], vectors[2]),
+		Part.LineSegment(vectors[2], vectors[3]),
+	], False)
+
+	sketch.addConstraint([
+		Sketcher.Constraint('Coincident', index, 2, index + 1, 1),
+		Sketcher.Constraint('Coincident', index + 1, 2, index + 2, 1),
+		Sketcher.Constraint('Coincident', index + 2, 2, index + 3, 1),
+		Sketcher.Constraint('Coincident', index + 3, 2, index, 1),
+		Sketcher.Constraint('Vertical', index),
+		Sketcher.Constraint('Vertical', index + 2),
+		Sketcher.Constraint('Horizontal', index + 1),
+		Sketcher.Constraint('Horizontal', index + 3),
+	])
+
+	return index + 4
+
+def newRectangleExternal(sketch, index, geometry, offset = 0):
+	for plane in geometry:
+		sketch.addExternal(plane.Name, 'Plane')
+
+	sketch.addConstraint([
+		Sketcher.Constraint('PointOnObject', index, 2, offset - 4),
+		Sketcher.Constraint('PointOnObject', index, 2, offset - 3),
+		Sketcher.Constraint('PointOnObject', index + 2, 2, offset - 6),
+		Sketcher.Constraint('PointOnObject', index + 2, 2, offset - 5),
+	])
+
+	return offset - 4
+
+def newRevolution(body, sketch, axis = None, name = 'Revolution'):
+	revolution = body.newObject('PartDesign::Revolution', 'Revolution')
+	revolution.Profile = (sketch, [''])
+
+	if axis is None:
+		revolution.ReferenceAxis = (sketch, ['V_Axis'])
+	else:
+		revolution.ReferenceAxis = axis
+
+	revolution.Angle = 360.0
+	revolution.Midplane = 0
+	revolution.Reversed = 0
+	revolution.Type = 0
+	revolution.UpToFace = None
+
+	sketch.Visibility = False
+
+	return revolution
+
+def newSketch(body, plane, name = 'Sketch'):
+	sketch = body.newObject('Sketcher::SketchObject', name)
+	sketch.AttachmentSupport = (plane, '')
+	sketch.MapMode = 'FlatFace'
+	return sketch
+
+def newSpreadsheet(document, name = 'Spreadsheet'):
+	return document.addObject('Spreadsheet::Sheet', name)
+
+def newSubtractiveLoft(body, sketch, sections, name = 'SubtractiveLoft'):
+	subtractiveLoft = body.newObject('PartDesign::SubtractiveLoft', name)
+	subtractiveLoft.Profile = sketch
+
+	sketch.Visibility = False
+
+	value = []
+	for sketch, objects in sections:
+		value.append((sketch, objects))
+		sketch.Visibility = False
+
+	subtractiveLoft.Sections = value
+
+	return subtractiveLoft
+
+def newTransform(body, originals, shape, name = 'MultiTransform'):
+	transform = body.newObject('PartDesign::MultiTransform', name)
+	transform.Originals = originals
+	transform.Shape = shape.Shape
+	return transform
+
+def setConstraint(sketch, index, spreadsheet, labels):
+	if type(spreadsheet) is not str:
+		spreadsheet = spreadsheet.getName()
+
+	for label in labels:
+		name = str(label)
+		sketch.renameConstraint(index, name)
+		sketch.setExpression(f'.Constraints.{name}', f'{spreadsheet}.{name}')
+		index += 1
+
+	return index
+
+class Servo:
+	Body = {
+		'LengthX': quantity('20.0 mm'),
+		'LengthY': quantity('11.0 mm'),
+		'OffsetX': quantity('4.75 mm'),
+	}
+
+	Head = {
+		'Diameter': quantity('6.5 mm'),
+		'LengthX1': quantity('12.5 mm'),
+		'LengthX2': quantity('14.5 mm'),
+		'LengthY': quantity('6.25 mm'),
+		'Radius1': quantity('1.75 mm'),
+		'Radius2': quantity('1.75 mm'),
+	}
+
+	Height = {
+		'1': quantity('14.0 mm'),
+		'2': quantity('2.0 mm'),
+		'3': quantity('4.0 mm'),
+		'4': quantity('4.0 mm'),
+		'5': quantity('2.5 mm'),
+	}
+
+	Shaft = {
+		'Diameter': quantity('4.0 mm'),
+	}
+
+	Side = {
+		'Diameter': quantity('2.0 mm'),
+		'LengthX': quantity('4.5 mm'),
+		'LengthY': quantity('11.0 mm'),
+		'OffsetX': quantity('0.5 mm'),
+		'OffsetY': quantity('0.0 mm'),
+	}
+
+	def __init__(self, document = None):
+		self.document = getDocument(document)
+
+		self.labels = [
+			'Spreadsheet',
+			'Body',
+			'Body001',
+			'Binder',
+			'Part',
+			'Spreadsheet001',
+		]
+
+	def build(self):
+		objects = resetObjects(self)
+		document = self.document
+
+		object = newObject(self, objects, newSpreadsheet(document), True)
+		spreadsheet = Spreadsheet(object)
+
+		row = spreadsheet.set(1, 'Body', self.Body)
+		row = spreadsheet.set(row, 'Head', self.Head)
+		row = spreadsheet.set(row, 'Height', self.Height)
+		row = spreadsheet.set(row, 'Shaft', self.Shaft)
+		spreadsheet.set(row, 'Side', self.Side)
+
+		body = newObject(self, objects, newBody(document), True)
+		origin = getOrigin(body)
+
+		name = spreadsheet.getName()
+		point = newObject(self, objects, newPoint(body, [(getXYPlane(origin), '')], {
+			'x': f'{name}.BodyOffsetX',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(getYZPlane(origin), ''), (point, '')], {
+			'z': f'-{name}.BodyLengthX / 2',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(getYZPlane(origin), ''), (point, '')], {
+			'z': f'{name}.BodyLengthX / 2',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(getXZPlane(origin), ''), (point, '')], {
+			'z': f'-{name}.BodyLengthY / 2',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(getXZPlane(origin), ''), (point, '')], {
+			'z': f'{name}.BodyLengthY / 2',
+		}))
+
+		document.recompute()
+		sketch = newObject(self, objects, newSketch(body, getXYPlane(origin)))
+
+		newRectangle(sketch, 0, {
+			'x': self.Body['OffsetX'] - self.Body['LengthX'] / 2.0,
+			'y': -self.Body['LengthY'] / 2.0,
+			'width': self.Body['LengthX'],
+			'height': self.Body['LengthY'],
+		})
+
+		newRectangleExternal(sketch, 0, [
+			objects[3],
+			objects[6],
+			objects[4],
+			objects[5],
+		])
+
+		plane = newObject(self, objects, newPlane(body, [(getXYPlane(origin), '')], {
+			'z': f'{name}.Height1',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(plane, '')], {
+			'z': f'{name}.Height2',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(plane, '')], {
+			'z': f'{name}.Height3',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(plane, '')], {
+			'z': f'{name}.Height4',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(objects[4], '')], {
+			'z': f'{name}.SideLengthX / 2',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(objects[4], '')], {
+			'z': f'{name}.SideLengthX',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(getXZPlane(origin), '')], {
+			'z': f'-{name}.SideLengthY / 2',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(getXZPlane(origin), '')], {
+			'z': f'{name}.SideLengthY / 2',
+		}))
+
+		document.recompute()
+		sketch = newObject(self, objects, newSketch(body, objects[8]))
+
+		newRectangle(sketch, 0, {
+			'x': self.Body['OffsetX'] + self.Body['LengthX'] / 2.0,
+			'y': -self.Side['LengthY'] / 2.0,
+			'width': self.Side['LengthX'],
+			'height': self.Side['LengthY'],
+		})
+
+		newRectangleExternal(sketch, 0, [
+			objects[4],
+			objects[15],
+			objects[13],
+			objects[14],
+		])
+
+		pad = newObject(self, objects, newPad(body, objects[7], objects[10]))
+
+		pad = newObject(self, objects, newPad(body, objects[16], objects[9]))
+
+		sketch = newObject(self, objects, newSketch(body, getXYPlane(origin)))
+
+		sketch.addExternal(objects[12].Name, 'Plane')
+
+		x = self.Body['OffsetX'] + self.Body['LengthX'] / 2.0 + self.Side['LengthX'] / 2.0
+		y = quantity('0.0 mm')
+
+		sketch.addGeometry([
+			Part.Point(App.Vector(x, y, 0.0)),
+			Part.Circle(App.Vector(x + self.Side['OffsetX'], y + self.Side['OffsetY'], 0.0), App.Vector(0.0, 0.0, 1.0), self.Side['Diameter'] / 2.0),
+		], False)
+
+		sketch.toggleConstruction(0)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('PointOnObject', 0, 1, -1),
+			Sketcher.Constraint('PointOnObject', 0, 1, -3),
+			Sketcher.Constraint('DistanceX', 0, 1, 1, 3, self.Side['OffsetX']),
+			Sketcher.Constraint('DistanceY', 0, 1, 1, 3, self.Side['OffsetY']),
+			Sketcher.Constraint('Diameter', 1, self.Side['Diameter']),
+		])
+
+		setConstraint(sketch, 2, spreadsheet, [
+			'SideOffsetX',
+			'SideOffsetY',
+			'SideDiameter',
+		])
+
+		pocket = newObject(self, objects, newPocket(body, sketch))
+
+		plane = newObject(self, objects, newPlane(body, [(getYZPlane(origin), ''), (point, '')], {}))
+
+		transform = newObject(self, objects, newTransform(body, [pad, pocket], pocket))
+
+		transform.Transformations = [
+			newObject(self, objects, newMirrored(body, plane)),
+		]
+
+		body.Tip = transform
+		transform.Visibility = True
+
+		sketch = newObject(self, objects, newSketch(body, objects[10]))
+
+		sketch.addGeometry([
+			Part.Circle(App.Vector(0.0, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), self.Shaft['Diameter'] / 2.0),
+		], False)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('Coincident', 0, 3, -1, 1),
+			Sketcher.Constraint('Diameter', 0, self.Shaft['Diameter']),
+		])
+
+		setConstraint(sketch, 1, spreadsheet, [
+			'ShaftDiameter',
+		])
+
+		pad = newObject(self, objects, newPad(body, sketch, objects[11]))
+
+		plane = newObject(self, objects, newPlane(body, [(objects[3], '')], {
+			'z': f'-{name}.SideLengthX'
+		}))
+
+		sketch = newObject(self, objects, newSketch(body, getXYPlane(origin)))
+
+		sketch.addExternal(objects[3].Name, 'Plane')
+		sketch.addExternal(objects[6].Name, 'Plane')
+		sketch.addExternal(objects[4].Name, 'Plane')
+
+		x = self.Body['OffsetX'] - self.Body['LengthX'] / 2.0
+		y = -self.Body['LengthY'] / 2.0
+
+		sketch.addGeometry([
+			Part.Point(App.Vector(x, y, 0.0)),
+			Part.Point(App.Vector(x + self.Body['LengthX'], y, 0.0)),
+		], True)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('PointOnObject', 0, 1, -3),
+			Sketcher.Constraint('PointOnObject', 0, 1, -4),
+			Sketcher.Constraint('PointOnObject', 1, 1, -4),
+			Sketcher.Constraint('PointOnObject', 1, 1, -5),
+		])
+
+		sketch.addExternal(plane.Name, 'Plane')
+		sketch.addExternal(objects[15].Name, 'Plane')
+		sketch.addExternal(objects[13].Name, 'Plane')
+
+		x = self.Body['OffsetX'] - self.Body['LengthX'] / 2.0 - self.Side['LengthX']
+		y = -self.Side['LengthY']
+
+		sketch.addGeometry([
+			Part.Point(App.Vector(x, y, 0.0)),
+			Part.Point(App.Vector(x + self.Body['LengthX'] + 2.0 * self.Side['LengthX'], y, 0.0)),
+		], True)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('PointOnObject', 2, 1, -6),
+			Sketcher.Constraint('PointOnObject', 2, 1, -7),
+			Sketcher.Constraint('PointOnObject', 3, 1, -7),
+			Sketcher.Constraint('PointOnObject', 3, 1, -8),
+		])
+
+		sketch.addGeometry([
+			Part.Circle(App.Vector(0.0, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), 1.0),
+			Part.Circle(App.Vector(0.0, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), 1.0),
+			Part.Circle(App.Vector(0.0, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), 1.0),
+			Part.Circle(App.Vector(0.0, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), 1.0),
+		], False)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('PointOnObject', 0, 1, 4),
+			Sketcher.Constraint('PointOnObject', 1, 1, 5),
+			Sketcher.Constraint('PointOnObject', 2, 1, 6),
+			Sketcher.Constraint('PointOnObject', 3, 1, 7),
+			Sketcher.Constraint('Coincident', 4, 3, -1, 1),
+			Sketcher.Constraint('Coincident', 5, 3, -1, 1),
+			Sketcher.Constraint('Coincident', 6, 3, -1, 1),
+			Sketcher.Constraint('Coincident', 7, 3, -1, 1),
+			Sketcher.Constraint('Diameter', 4, 1.0),
+			Sketcher.Constraint('Diameter', 5, 1.0),
+			Sketcher.Constraint('Diameter', 6, 1.0),
+			Sketcher.Constraint('Diameter', 7, 1.0),
+		])
+
+		sketch.renameConstraint(16, 'Diameter1')
+		sketch.renameConstraint(17, 'Diameter2')
+		sketch.renameConstraint(18, 'Diameter3')
+		sketch.renameConstraint(19, 'Diameter4')
+
+		sketch.toggleDriving(16)
+		sketch.toggleDriving(17)
+		sketch.toggleDriving(18)
+		sketch.toggleDriving(19)
+
+		sketch.Visibility = False
+
+		document.recompute()
+		body = newObject(self, objects, newBody(document), True)
+		origin = getOrigin(body)
+
+		plane = newObject(self, objects, newPlane(body, [(getXYPlane(origin), '')], {
+			'z': f'{name}.Height5'
+		}))
+
+		sketch = newObject(self, objects, newSketch(body, getXYPlane(origin)))
+		name = sketch.Name
+
+		sketch.addGeometry([
+			Part.Circle(App.Vector(0.0, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), self.Head['Diameter'] / 2.0),
+		], False)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('Coincident', 0, 3, -1, 1),
+			Sketcher.Constraint('Diameter', 0, self.Head['Diameter']),
+		])
+
+		setConstraint(sketch, 1, spreadsheet, [
+			'HeadDiameter',
+		])
+
+		pad = newObject(self, objects, newPad(body, sketch, plane))
+
+		sketch = newObject(self, objects, newSketch(body, getXYPlane(origin)))
+
+		document.recompute()
+		sketch.addExternal(name, 'Edge1')
+
+		x = self.Head['Diameter'] / 2.0
+		y = self.Head['Diameter'] / 2.0
+
+		sketch.addGeometry([
+			Part.LineSegment(App.Vector(x, y, 0.0), App.Vector(x + self.Head['LengthX1'], y, 0.0)),
+			Part.ArcOfCircle(Part.Circle(App.Vector(x + self.Head['LengthX1'], 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), self.Head['Radius1']), -pi / 2.0, pi / 2.0),
+			Part.LineSegment(App.Vector(x + self.Head['LengthX1'], -y, 0.0), App.Vector(x, -y, 0.0)),
+			Part.LineSegment(App.Vector(x, -y, 0.0), App.Vector(x, y, 0.0)),
+		], False)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('Tangent', 0, 2, 1, 2),
+			Sketcher.Constraint('Tangent', 1, 1, 2, 1),
+			Sketcher.Constraint('Tangent', 0, 1, -3),
+			Sketcher.Constraint('Tangent', 2, 2, -3),
+			Sketcher.Constraint('Coincident', 2, 2, 3, 1),
+			Sketcher.Constraint('Coincident', 3, 2, 0, 1),
+			Sketcher.Constraint('PointOnObject', 1, 3, -1),
+			Sketcher.Constraint('DistanceX', -1, 1, 1, 3, self.Head['LengthX1']),
+			Sketcher.Constraint('Radius', 1, self.Head['Radius1']),
+		])
+
+		setConstraint(sketch, 7, spreadsheet, [
+			'HeadLengthX1',
+			'HeadRadius1',
+		])
+
+		pad = newObject(self, objects, newPad(body, sketch, plane))
+
+		sketch = newObject(self, objects, newSketch(body, getXYPlane(origin)))
+
+		sketch.addExternal(name, 'Edge1')
+
+		x = -self.Head['Diameter'] / 2.0
+		y = self.Head['Diameter'] / 2.0
+
+		sketch.addGeometry([
+			Part.LineSegment(App.Vector(x, y, 0.0), App.Vector(x - self.Head['LengthX2'], y, 0.0)),
+			Part.ArcOfCircle(Part.Circle(App.Vector(x - self.Head['LengthX2'], 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), self.Head['Radius1']), pi / 2.0, -pi / 2.0),
+			Part.LineSegment(App.Vector(x - self.Head['LengthX2'], -y, 0.0), App.Vector(x, -y, 0.0)),
+			Part.LineSegment(App.Vector(x, -y, 0.0), App.Vector(x, y, 0.0)),
+		], False)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+			Sketcher.Constraint('Tangent', 1, 2, 2, 1),
+			Sketcher.Constraint('Tangent', 0, 1, -3),
+			Sketcher.Constraint('Tangent', 2, 2, -3),
+			Sketcher.Constraint('Coincident', 2, 2, 3, 1),
+			Sketcher.Constraint('Coincident', 3, 2, 0, 1),
+			Sketcher.Constraint('PointOnObject', 1, 3, -1),
+			Sketcher.Constraint('DistanceX', 1, 3, -1, 1, self.Head['LengthX2']),
+			Sketcher.Constraint('Radius', 1, self.Head['Radius1']),
+		])
+
+		setConstraint(sketch, 7, spreadsheet, [
+			'HeadLengthX2',
+			'HeadRadius1',
+		])
+
+		pad = newObject(self, objects, newPad(body, sketch, plane))
+
+		sketch = newObject(self, objects, newSketch(body, getXYPlane(origin)))
+
+		sketch.addExternal(name, 'Edge1')
+
+		x = self.Head['Diameter'] / 2.0
+		y = self.Head['Diameter'] / 2.0
+
+		sketch.addGeometry([
+			Part.LineSegment(App.Vector(x, y, 0.0), App.Vector(x, y + self.Head['LengthY'], 0.0)),
+			Part.ArcOfCircle(Part.Circle(App.Vector(0.0, y + self.Head['LengthY'], 0.0), App.Vector(0.0, 0.0, 1.0), self.Head['Radius2']), 0.0, pi),
+			Part.LineSegment(App.Vector(-x, y + self.Head['LengthY'], 0.0), App.Vector(-x, y, 0.0)),
+			Part.LineSegment(App.Vector(-x, y, 0.0), App.Vector(x, y, 0.0)),
+		], False)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('Vertical', 0),
+			Sketcher.Constraint('Vertical', 2),
+			Sketcher.Constraint('Horizontal', 3),
+			Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+			Sketcher.Constraint('Tangent', 1, 2, 2, 1),
+			Sketcher.Constraint('Coincident', 2, 2, 3, 1),
+			Sketcher.Constraint('Coincident', 3, 2, 0, 1),
+			Sketcher.Constraint('PointOnObject', 0, 1, -3),
+			Sketcher.Constraint('PointOnObject', 2, 2, -3),
+			Sketcher.Constraint('DistanceY', -1, 1, 1, 3, self.Head['LengthY']),
+			Sketcher.Constraint('Radius', 1, self.Head['Radius2']),
+		])
+
+		setConstraint(sketch, 9, spreadsheet, [
+			'HeadLengthY',
+			'HeadRadius2',
+		])
+
+		pad = newObject(self, objects, newPad(body, sketch, plane))
+
+		document.recompute()
+		mirrored = newObject(self, objects, newMirrored(body, getXZPlane(origin)))
+		mirrored.Originals = [pad]
+
+		body.Tip = mirrored
+		mirrored.Visibility = True
+
+		binder = newObject(self, objects, newBinder(body, [(mirrored, ['Face13'])]), True)
+		binder.Visibility = False
+
+		part = newObject(self, objects, newPart(document), True)
+
+		link = newObject(self, objects, newLink(document, objects[1]))
+		part.addObject(link)
+
+		link = newObject(self, objects, newLink(document, body))
+		part.addObject(link)
+
+		name = spreadsheet.getName()
+		link.setExpression('.Placement.Base.z', f'{name}.Height1 + {name}.Height2 + {name}.Height3 + {name}.Height4')
+
+		objects[1].Visibility = False
+		body.Visibility = False
+
+		object = newObject(self, objects, newSpreadsheet(document), True)
+		spreadsheet = Spreadsheet(object)
+
+		name = objects[27].Name
+		spreadsheet.set(1, '', {
+			'Diameter': f'.Offset + max({name}.Constraints.Diameter1; {name}.Constraints.Diameter2; {name}.Constraints.Diameter3; {name}.Constraints.Diameter4)',
+			'Offset': quantity('1.5 mm'),
+		})
+
+		setObjects(self)
+		return self.objects
+
+	def export(self):
+		if len(self.labels) > 0:
+			self.exports = getExports(self.objects, [
+				(self.labels[-1], ['Diameter', 'Offset']),
+			])
+		else:
+			self.exports = None
+
+class Cone:
+	Connector = {
+		'Angle': quantity('90.0 deg'),
+		'Length': quantity('4.0 mm'),
+		'Offset': quantity('2.0 mm'),
+		'Radius1': quantity('1.6 mm'),
+		'Radius2': quantity('0.8 mm'),
+	}
+
+	Fillet = {
+		'1': quantity('4.0 mm'),
+		'2': quantity('2.0 mm'),
+		'3': quantity('5.5 mm'),
+	}
+
+	Hole = {
+		'LengthX': quantity('4.5 mm'),
+		'LengthY': quantity('7.0 mm'),
+		'OffsetY': quantity('2.0 mm'),
+		'Radius': quantity('1.0 mm'),
+	}
+
+	In = {
+		'Height': quantity('3.75 mm'),
+		'Radius1': quantity('8.5 mm'),
+		'Radius2': quantity('7.7 mm'),
+	}
+
+	Leg = {
+		'Fillet': quantity('2.0 mm'),
+		'Offset1': quantity('4.0 mm'),
+		'Offset2': quantity('4.0 mm'),
+		'Radius': quantity('2.0 mm'),
+	}
+
+	Out = {
+		'Height': quantity('8.5 mm'),
+		'Radius1': quantity('13.0 mm'),
+		'Radius2': quantity('11.0 mm'),
+	}
+
+	Servo = {
+		'OffsetY': quantity('7.5 mm'),
+	}
+
+	Tolerance = quantity('0.5 mm')
+
+	def __init__(self, document = None):
+		self.document = getDocument(document)
+
+		self.labels = [
+			'Spreadsheet002',
+			'Body004',
+			'Link002',
+			'Spreadsheet003',
+		]
+
+	def build(self, servo):
+		objects = resetObjects(self)
+		document = self.document
+
+		object = newObject(self, objects, newSpreadsheet(document), True)
+		spreadsheet = Spreadsheet(object)
+
+		row = spreadsheet.set(1, 'Connector', self.Connector)
+		row = spreadsheet.set(row, 'Fillet', self.Fillet)
+		row = spreadsheet.set(row, 'Hole', self.Hole)
+		row = spreadsheet.set(row, 'In', self.In)
+		row = spreadsheet.set(row, 'Leg', self.Leg)
+		row = spreadsheet.set(row, 'Out', self.Out)
+		row = spreadsheet.set(row, 'Servo', self.Servo)
+		spreadsheet.set(row, '', {
+			'Tolerance': self.Tolerance,
+		})
+
+		body = newObject(self, objects, newBody(document))
+		origin = getOrigin(body)
+
+		name = spreadsheet.getName()
+		plane = newObject(self, objects, newPlane(body, [(getXYPlane(origin), '')], {
+			'z': f'{name}.OutHeight',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(getYZPlane(origin), '')], {
+			'z': f'{getObjectName(servo, 0)}.BodyOffsetX',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(plane, '')], {
+			'z': f'{name}.OutRadius1',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(objects[3], '')], {
+			'z': f'{name}.OutRadius2',
+		}))
+
+		document.recompute()
+		sketch = newObject(self, objects, newSketch(body, getXZPlane(origin)))
+
+		newCone(sketch, 0, {
+			'x': servo.Body['OffsetX'],
+			'y': quantity('0.0 mm'),
+			'radius': [
+				self.Out['Radius1'],
+				self.Out['Radius2'],
+			],
+			'height': self.Out['Height'],
+		})
+
+		newConeExternal(sketch, 0, [
+			objects[2],
+			objects[3],
+			objects[4],
+			objects[5],
+		])
+
+		revolution = newObject(self, objects, newRevolution(body, sketch, (sketch, ['Axis0'])))
+
+		plane = newObject(self, objects, newPlane(body, [(getXYPlane(origin), '')], {
+			'z': f'{name}.ServoOffsetY',
+		}))
+
+		name = getObjectName(servo, 0)
+		plane = newObject(self, objects, newPlane(body, [(plane, '')], {
+			'z': f'{name}.Height1',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(objects[3], '')], {
+			'z': f'-{name}.BodyLengthX / 2 - {spreadsheet.getName()}.Tolerance',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(objects[3], '')], {
+			'z': f'{name}.BodyLengthX / 2 + {spreadsheet.getName()}.Tolerance',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(getXZPlane(origin), '')], {
+			'z': f'-{name}.BodyLengthY / 2 - {spreadsheet.getName()}.Tolerance',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(getXZPlane(origin), '')], {
+			'z': f'{name}.BodyLengthY / 2 + {spreadsheet.getName()}.Tolerance',
+		}))
+
+		document.recompute()
+		sketch = newObject(self, objects, newSketch(body, objects[13]))
+
+		newRectangle(sketch, 0, {
+			'x': servo.Body['OffsetX'] - servo.Body['LengthX'] / 2.0 - self.Tolerance,
+			'y': self.Servo['OffsetY'],
+			'width': servo.Body['LengthX'] + 2.0 * self.Tolerance,
+			'height': servo.Height['1'],
+		})
+
+		newRectangleExternal(sketch, 0, [
+			objects[10],
+			objects[8],
+			objects[11],
+			objects[9],
+		])
+
+		pocket = newObject(self, objects, newPocket(body, sketch, objects[12]))
+
+		body = newObject(self, objects, newBody(document))
+		origin = getOrigin(body)
+
+		name = spreadsheet.getName()
+		plane = newObject(self, objects, newPlane(body, [(getXYPlane(origin), '')], {
+			'z': f'{name}.ServoOffsetY',
+		}))
+
+		name = getObjectName(servo, 0)
+		plane = newObject(self, objects, newPlane(body, [(plane, '')], {
+			'z': f'{name}.Height1',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(objects[17], '')], {
+			'z': f'-{name}.SideLengthX + {spreadsheet.getName()}.Tolerance',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(getXZPlane(origin), '')], {
+			'z': f'-{name}.BodyLengthY / 2',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(getXZPlane(origin), '')], {
+			'z': f'{name}.BodyLengthY / 2',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(getYZPlane(origin), '')], {
+			'z': f'{name}.BodyOffsetX',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(plane, '')], {
+			'z': f'{name}.BodyLengthX / 2',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(plane, '')], {
+			'z': f'{name}.SideLengthX',
+		}))
+
+		document.recompute()
+		sketch = newObject(self, objects, newSketch(body, objects[20]))
+
+		sketch.addExternal(objects[18].Name, 'Plane')
+		sketch.addExternal(objects[19].Name, 'Plane')
+		sketch.addExternal(objects[22].Name, 'Plane')
+		sketch.addExternal(objects[24].Name, 'Plane')
+
+		x = servo.Body['OffsetX']
+		y = self.Servo['OffsetY'] - servo.Side['LengthX'] + self.Tolerance
+
+		height = servo.Height['1'] + servo.Side['LengthX'] - self.Tolerance
+		radius = self.Fillet['1']
+		width = servo.Body['LengthX'] / 2.0 + servo.Side['LengthX']
+
+		sketch.addGeometry([
+			Part.LineSegment(App.Vector(x, y, 0.0), App.Vector(x + width - radius, y, 0.0)),
+			Part.ArcOfCircle(Part.Circle(App.Vector(x + width - radius, y + radius, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, 0.0),
+			Part.LineSegment(App.Vector(x + width, y + radius, 0.0), App.Vector(x + width, y + height, 0.0)),
+			Part.LineSegment(App.Vector(x + width, y + height, 0.0), App.Vector(x, y + height, 0.0)),
+			Part.LineSegment(App.Vector(x, y + height, 0.0), App.Vector(x, y, 0.0)),
+		], False)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('Horizontal', 0),
+			Sketcher.Constraint('Horizontal', 3),
+			Sketcher.Constraint('Vertical', 2),
+			Sketcher.Constraint('Vertical', 4),
+			Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+			Sketcher.Constraint('Tangent', 1, 2, 2, 1),
+			Sketcher.Constraint('Coincident', 2, 2, 3, 1),
+			Sketcher.Constraint('Coincident', 3, 2, 4, 1),
+			Sketcher.Constraint('Coincident', 4, 2, 0, 1),
+			Sketcher.Constraint('PointOnObject', 0, 1, -4),
+			Sketcher.Constraint('PointOnObject', 2, 2, -3),
+			Sketcher.Constraint('PointOnObject', 2, 2, -6),
+			Sketcher.Constraint('PointOnObject', 4, 1, -5),
+			Sketcher.Constraint('Radius', 1, radius),
+		])
+
+		setConstraint(sketch, 13, spreadsheet, [
+			'Fillet1',
+		])
+
+		pad = newObject(self, objects, newPad(body, sketch, objects[21]))
+
+		sketch = newObject(self, objects, newSketch(body, getXYPlane(origin)))
+
+		sketch.addExternal(objects[20].Name, 'Plane')
+		sketch.addExternal(objects[21].Name, 'Plane')
+		sketch.addExternal(objects[24].Name, 'Plane')
+
+		x = servo.Body['OffsetX'] + servo.Body['LengthX'] / 2.0 + servo.Side['LengthX']
+		y = -servo.Body['LengthY'] / 2.0
+
+		height = servo.Body['LengthY']
+		radius = self.Fillet['2']
+
+		sketch.addGeometry([
+			Part.LineSegment(App.Vector(x - radius, y, 0.0), App.Vector(x, y, 0.0)),
+			Part.LineSegment(App.Vector(x, y, 0.0), App.Vector(x, y + radius, 0.0)),
+			Part.ArcOfCircle(Part.Circle(App.Vector(x - radius, y + radius, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, 0.0),
+			Part.LineSegment(App.Vector(x, y + height - radius, 0.0), App.Vector(x, y + height, 0.0)),
+			Part.LineSegment(App.Vector(x, y + height, 0.0), App.Vector(x - radius, y + height, 0.0)),
+			Part.ArcOfCircle(Part.Circle(App.Vector(x - radius, y + height - radius, 0.0), App.Vector(0.0, 0.0, 1.0), radius), 0.0, pi / 2.0),
+		], False)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('Horizontal', 0),
+			Sketcher.Constraint('Horizontal', 4),
+			Sketcher.Constraint('Vertical', 1),
+			Sketcher.Constraint('Vertical', 3),
+			Sketcher.Constraint('Tangent', 0, 1, 2, 1),
+			Sketcher.Constraint('Tangent', 1, 2, 2, 2),
+			Sketcher.Constraint('Tangent', 3, 1, 5, 1),
+			Sketcher.Constraint('Tangent', 4, 2, 5, 2),
+			Sketcher.Constraint('Coincident', 0, 2, 1, 1),
+			Sketcher.Constraint('Coincident', 3, 2, 4, 1),
+			Sketcher.Constraint('PointOnObject', 0, 2, -4),
+			Sketcher.Constraint('PointOnObject', 0, 2, -5),
+			Sketcher.Constraint('PointOnObject', 3, 2, -5),
+			Sketcher.Constraint('PointOnObject', 3, 2, -3),
+			Sketcher.Constraint('Equal', 2, 5),
+			Sketcher.Constraint('Radius', 2, radius),
+		])
+
+		setConstraint(sketch, 15, spreadsheet, [
+			'Fillet2',
+		])
+
+		pocket = newObject(self, objects, newPocket(body, sketch))
+
+		sketch = newObject(self, objects, newSketch(body, getYZPlane(origin)))
+
+		sketch.addExternal(objects[21].Name, 'Plane')
+		sketch.addExternal(objects[19].Name, 'Plane')
+		sketch.addExternal(objects[20].Name, 'Plane')
+
+		x = -servo.Body['LengthY'] / 2.0
+		y = self.Servo['OffsetY'] - servo.Side['LengthX'] + self.Tolerance
+
+		radius = self.Fillet['3']
+		width = servo.Body['LengthY']
+
+		sketch.addGeometry([
+			Part.LineSegment(App.Vector(x, y + radius, 0.0), App.Vector(x, y, 0.0)),
+			Part.LineSegment(App.Vector(x, y, 0.0), App.Vector(x + radius, y, 0.0)),
+			Part.ArcOfCircle(Part.Circle(App.Vector(x + radius, y + radius, 0.0), App.Vector(0.0, 0.0, 1.0), radius), pi, -pi / 2.0),
+			Part.LineSegment(App.Vector(x + width - radius, y, 0.0), App.Vector(x + width, y, 0.0)),
+			Part.LineSegment(App.Vector(x + width, y, 0.0), App.Vector(x + width, y + radius, 0.0)),
+			Part.ArcOfCircle(Part.Circle(App.Vector(x + width - radius, y + radius, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, 0.0),
+		], False)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('Horizontal', 1),
+			Sketcher.Constraint('Horizontal', 3),
+			Sketcher.Constraint('Vertical', 0),
+			Sketcher.Constraint('Vertical', 4),
+			Sketcher.Constraint('Tangent', 0, 1, 2, 1),
+			Sketcher.Constraint('Tangent', 1, 2, 2, 2),
+			Sketcher.Constraint('Tangent', 3, 1, 5, 1),
+			Sketcher.Constraint('Tangent', 4, 2, 5, 2),
+			Sketcher.Constraint('Coincident', 0, 2, 1, 1),
+			Sketcher.Constraint('Coincident', 3, 2, 4, 1),
+			Sketcher.Constraint('PointOnObject', 0, 2, -3),
+			Sketcher.Constraint('PointOnObject', 0, 2, -4),
+			Sketcher.Constraint('PointOnObject', 3, 2, -4),
+			Sketcher.Constraint('PointOnObject', 3, 2, -5),
+			Sketcher.Constraint('Equal', 2, 5),
+			Sketcher.Constraint('Radius', 2, radius),
+		])
+
+		setConstraint(sketch, 15, spreadsheet, [
+			'Fillet3',
+		])
+
+		pocket = newObject(self, objects, newPocket(body, sketch))
+
+		plane = newObject(self, objects, newPlane(body, [(objects[23], '')], {
+			'z': f'{name}.SideLengthX / 2',
+		}))
+
+		sketch = newObject(self, objects, newSketch(body, getXYPlane(origin)))
+
+		sketch.addExternal(plane.Name, 'Plane')
+
+		x = servo.Body['OffsetX'] + servo.Body['LengthX'] / 2.0 + servo.Side['LengthX'] / 2.0
+		y = quantity('0.0 mm')
+
+		sketch.addGeometry([
+			Part.Point(App.Vector(x, y, 0.0)),
+			Part.Circle(App.Vector(x + servo.Side['OffsetX'], y + servo.Side['OffsetY'], 0.0), App.Vector(0.0, 0.0, 1.0), servo.Side['Diameter'] / 2.0),
+		], False)
+
+		sketch.toggleConstruction(0)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('PointOnObject', 0, 1, -1),
+			Sketcher.Constraint('PointOnObject', 0, 1, -3),
+			Sketcher.Constraint('DistanceX', 0, 1, 1, 3, servo.Side['OffsetX']),
+			Sketcher.Constraint('DistanceY', 0, 1, 1, 3, servo.Side['OffsetY']),
+			Sketcher.Constraint('Diameter', 1, servo.Side['Diameter']),
+		])
+
+		setConstraint(sketch, 2, name, [
+			'SideOffsetX',
+			'SideOffsetY',
+			'SideDiameter',
+		])
+
+		pocket = newObject(self, objects, newPocket(body, sketch))
+
+		transform = newObject(self, objects, newTransform(body, [pad, objects[28], objects[30], pocket], pocket))
+
+		transform.Transformations = [
+			newObject(self, objects, newMirrored(body, objects[22])),
+		]
+
+		body.Tip = transform
+		transform.Visibility = True
+
+		binder = newObject(self, objects, newBinder(body, [(objects[14], '')]))
+
+		pocket = newObject(self, objects, newPocket(body, binder))
+		pocket.Direction = (0.0, -1.0, 0.0)
+		pocket.ReferenceAxis = None
+
+		name = spreadsheet.getName()
+		plane = newObject(self, objects, newPlane(body, [(objects[20], '')], {
+			'z': f'{name}.Fillet2',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(objects[21], '')], {
+			'z': f'-{name}.Fillet2',
+		}))
+
+		name = servo.exports[0]['FullName']
+		plane = newObject(self, objects, newPlane(body, [(getYZPlane(origin), '')], {
+			'z': f'{name}.Diameter / 2',
+		}))
+
+		name = spreadsheet.getName()
+		plane = newObject(self, objects, newPlane(body, [(plane, '')], {
+			'z': f'{name}.LegOffset1',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(plane, '')], {
+			'z': f'{name}.LegOffset2',
+		}))
+
+		document.recompute()
+		sketch = newObject(self, objects, newSketch(body, objects[38]))
+
+		sketch.addExternal(objects[24].Name, 'Plane')
+		sketch.addExternal(objects[41].Name, 'Plane')
+		sketch.addExternal(objects[18].Name, 'Plane')
+
+		x = servo.Body['OffsetX'] + servo.Body['LengthX'] / 2.0 + servo.Side['LengthX']
+		y = self.Servo['OffsetY'] + servo.Height['1']
+
+		fillet = self.Leg['Fillet']
+		height = 2.0 * self.Leg['Radius']
+		radius = self.Leg['Radius']
+		width = servo.exports[0]['Diameter'] / 2.0 + self.Leg['Offset1'] - x
+
+		sketch.addGeometry([
+			Part.LineSegment(App.Vector(x, y, 0.0), App.Vector(x, y - fillet - height, 0.0)),
+			Part.ArcOfCircle(Part.Circle(App.Vector(x + fillet, y - fillet - height, 0.0), App.Vector(0.0, 0.0, 1.0), fillet), pi / 2.0, pi),
+			Part.LineSegment(App.Vector(x + fillet, y - height, 0.0), App.Vector(x + width - radius, y - height, 0.0)),
+			Part.ArcOfCircle(Part.Circle(App.Vector(x + width - radius, y - radius, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, pi / 2.0),
+			Part.LineSegment(App.Vector(x + width - radius, y, 0.0), App.Vector(x, y, 0.0)),
+			Part.LineSegment(App.Vector(x + width - radius, y - radius, 0.0), App.Vector(x + width, y - radius, 0.0)),
+		], False)
+
+		sketch.toggleConstruction(5)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('Horizontal', 2),
+			Sketcher.Constraint('Horizontal', 4),
+			Sketcher.Constraint('Horizontal', 5),
+			Sketcher.Constraint('Vertical', 0),
+			Sketcher.Constraint('Tangent', 1, 2, 0, 2),
+			Sketcher.Constraint('Tangent', 1, 1, 2, 1),
+			Sketcher.Constraint('Tangent', 2, 2, 3, 1),
+			Sketcher.Constraint('Tangent', 3, 2, 4, 1),
+			Sketcher.Constraint('Coincident', 0, 1, 4, 2),
+			Sketcher.Constraint('Coincident', 3, 3, 5, 1),
+			Sketcher.Constraint('PointOnObject', 0, 1, -3),
+			Sketcher.Constraint('PointOnObject', 0, 1, -5),
+			Sketcher.Constraint('PointOnObject', 5, 2, -4),
+			Sketcher.Constraint('PointOnObject', 5, 2, 3),
+			Sketcher.Constraint('Radius', 1, fillet),
+			Sketcher.Constraint('Radius', 3, radius),
+		])
+
+		setConstraint(sketch, 14, spreadsheet, [
+			'LegFillet',
+			'LegRadius',
+		])
+
+		pad = newObject(self, objects, newPad(body, sketch, objects[39]))
+
+		sketch = newObject(self, objects, newSketch(body, getXZPlane(origin)))
+
+		sketch.addExternal(objects[40].Name, 'Plane')
+		sketch.addExternal(objects[41].Name, 'Plane')
+		sketch.addExternal(objects[42].Name, 'Plane')
+		sketch.addExternal(objects[18].Name, 'Plane')
+
+		x = servo.exports[0]['Diameter'] / 2.0
+		y = self.Servo['OffsetY'] + servo.Height['1']
+
+		height = 2.0 * self.Leg['Radius']
+		offset = self.Leg['Offset1']
+		radius = self.Leg['Radius']
+		width = offset + self.Leg['Offset2']
+
+		sketch.addGeometry([
+			Part.LineSegment(App.Vector(x, y - height, 0.0), App.Vector(x + offset - radius, y - height, 0.0)),
+			Part.ArcOfCircle(Part.Circle(App.Vector(x + offset - radius, y - radius, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, pi / 2.0),
+			Part.LineSegment(App.Vector(x + offset - radius, y, 0.0), App.Vector(x, y, 0.0)),
+			Part.LineSegment(App.Vector(x, y, 0.0), App.Vector(x, y + self.Tolerance, 0.0)),
+			Part.LineSegment(App.Vector(x, y + self.Tolerance, 0.0), App.Vector(x + width, y + self.Tolerance, 0.0)),
+			Part.LineSegment(App.Vector(x + width, y + self.Tolerance, 0.0), App.Vector(x + width, 0.0, 0.0)),
+			Part.LineSegment(App.Vector(x + width, 0.0, 0.0), App.Vector(x, 0.0, 0.0)),
+			Part.LineSegment(App.Vector(x, 0.0, 0.0), App.Vector(x, y - height, 0.0)),
+			Part.LineSegment(App.Vector(x + offset - radius, y - radius, 0.0), App.Vector(x + offset, y - radius, 0.0)),
+		], False)
+
+		sketch.toggleConstruction(8)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('Horizontal', 0),
+			Sketcher.Constraint('Horizontal', 2),
+			Sketcher.Constraint('Horizontal', 4),
+			Sketcher.Constraint('Horizontal', 6),
+			Sketcher.Constraint('Horizontal', 8),
+			Sketcher.Constraint('Vertical', 3),
+			Sketcher.Constraint('Vertical', 5),
+			Sketcher.Constraint('Vertical', 7),
+			Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+			Sketcher.Constraint('Tangent', 1, 2, 2, 1),
+			Sketcher.Constraint('Coincident', 2, 2, 3, 1),
+			Sketcher.Constraint('Coincident', 3, 2, 4, 1),
+			Sketcher.Constraint('Coincident', 4, 2, 5, 1),
+			Sketcher.Constraint('Coincident', 5, 2, 6, 1),
+			Sketcher.Constraint('Coincident', 6, 2, 7, 1),
+			Sketcher.Constraint('Coincident', 7, 2, 0, 1),
+			Sketcher.Constraint('Coincident', 8, 1, 1, 3),
+			Sketcher.Constraint('PointOnObject', 0, 1, -3),
+			Sketcher.Constraint('PointOnObject', 2, 1, -6),
+			Sketcher.Constraint('PointOnObject', 4, 1, -3),
+			Sketcher.Constraint('PointOnObject', 5, 1, -5),
+			Sketcher.Constraint('PointOnObject', 6, 1, -1),
+			Sketcher.Constraint('PointOnObject', 8, 2, -4),
+			Sketcher.Constraint('PointOnObject', 8, 2, 1),
+			Sketcher.Constraint('DistanceY', 3, 1, 3, 2, self.Tolerance),
+			Sketcher.Constraint('Radius', 1, radius),
+		])
+
+		setConstraint(sketch, 23, spreadsheet, [
+			'Tolerance',
+			'LegRadius',
+		])
+
+		groove = newObject(self, objects, newGroove(body, sketch))
+
+		body = newObject(self, objects, newBody(document), True)
+		origin = getOrigin(body)
+
+		boolean = newObject(self, objects, newBoolean(body, [objects[1], objects[16]]))
+
+		plane = newObject(self, objects, newPlane(body, [(getXYPlane(origin), '')], {
+			'z': f'{name}.ServoOffsetY',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(plane, '')], {
+			'z': f'{name}.HoleOffsetY',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(plane, '')], {
+			'z': f'{name}.HoleLengthY',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(getXZPlane(origin), '')], {
+			'z': f'-{name}.HoleLengthX / 2',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(getXZPlane(origin), '')], {
+			'z': f'{name}.HoleLengthX / 2',
+		}))
+
+		document.recompute()
+		sketch = newObject(self, objects, newSketch(body, getYZPlane(origin)))
+
+		sketch.addExternal(objects[50].Name, 'Plane')
+		sketch.addExternal(objects[52].Name, 'Plane')
+		sketch.addExternal(objects[51].Name, 'Plane')
+		sketch.addExternal(objects[53].Name, 'Plane')
+
+		x = -self.Hole['LengthX'] / 2.0
+		y = self.Servo['OffsetY'] + self.Hole['OffsetY']
+
+		height = self.Hole['LengthY']
+		radius = self.Hole['Radius']
+		width = self.Hole['LengthX']
+
+		sketch.addGeometry([
+			Part.LineSegment(App.Vector(x + radius, y, 0.0), App.Vector(x + width - radius, y, 0.0)),
+			Part.ArcOfCircle(Part.Circle(App.Vector(x + width - radius, y + radius, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, 0.0),
+			Part.LineSegment(App.Vector(x + width, y + radius, 0.0), App.Vector(x + width, y + height - radius, 0.0)),
+			Part.ArcOfCircle(Part.Circle(App.Vector(x + width - radius, y + height - radius, 0.0), App.Vector(0.0, 0.0, 1.0), radius), 0.0, pi / 2.0),
+			Part.LineSegment(App.Vector(x + width - radius, y + height, 0.0), App.Vector(x + radius, y + height, 0.0)),
+			Part.ArcOfCircle(Part.Circle(App.Vector(x + radius, y + height - radius, 0.0), App.Vector(0.0, 0.0, 1.0), radius), pi / 2.0, pi),
+			Part.LineSegment(App.Vector(x, y + height - radius, 0.0), App.Vector(x, y + radius, 0.0)),
+			Part.ArcOfCircle(Part.Circle(App.Vector(x + radius, y + radius, 0.0), App.Vector(0.0, 0.0, 1.0), radius), pi, -pi / 2.0),
+		], False)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('Horizontal', 0),
+			Sketcher.Constraint('Horizontal', 4),
+			Sketcher.Constraint('Vertical', 2),
+			Sketcher.Constraint('Vertical', 6),
+			Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+			Sketcher.Constraint('Tangent', 1, 2, 2, 1),
+			Sketcher.Constraint('Tangent', 2, 2, 3, 1),
+			Sketcher.Constraint('Tangent', 3, 2, 4, 1),
+			Sketcher.Constraint('Tangent', 4, 2, 5, 1),
+			Sketcher.Constraint('Tangent', 5, 2, 6, 1),
+			Sketcher.Constraint('Tangent', 6, 2, 7, 1),
+			Sketcher.Constraint('Tangent', 7, 2, 0, 1),
+			Sketcher.Constraint('PointOnObject', 0, 1, -3),
+			Sketcher.Constraint('PointOnObject', 2, 1, -4),
+			Sketcher.Constraint('PointOnObject', 4, 1, -5),
+			Sketcher.Constraint('PointOnObject', 6, 1, -6),
+			Sketcher.Constraint('Equal', 1, 3),
+			Sketcher.Constraint('Equal', 3, 5),
+			Sketcher.Constraint('Equal', 5, 7),
+			Sketcher.Constraint('Radius', 1, radius),
+		])
+
+		setConstraint(sketch, 19, spreadsheet, [
+			'HoleRadius',
+		])
+
+		pocket = newObject(self, objects, newPocket(body, sketch))
+		pocket.Midplane = 0
+
+		plane = newObject(self, objects, newPlane(body, [(getXYPlane(origin), '')], {
+			'z': f'{name}.InHeight',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(getYZPlane(origin), '')], {
+			'z': f'{getObjectName(servo, 0)}.BodyOffsetX',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(plane, '')], {
+			'z': f'{name}.InRadius1',
+		}))
+
+		plane = newObject(self, objects, newPlane(body, [(objects[57], '')], {
+			'z': f'{name}.InRadius2',
+		}))
+
+		document.recompute()
+		sketch = newObject(self, objects, newSketch(body, getXZPlane(origin)))
+
+		newCone(sketch, 0, {
+			'x': servo.Body['OffsetX'],
+			'y': quantity('0.0 mm'),
+			'radius': [
+				self.In['Radius1'],
+				self.In['Radius2'],
+			],
+			'height': self.In['Height'],
+		})
+
+		newConeExternal(sketch, 0, [
+			objects[56],
+			objects[57],
+			objects[58],
+			objects[59],
+		])
+
+		groove = newObject(self, objects, newGroove(body, sketch, (sketch, ['Axis0'])))
+
+		name = getObjectName(servo, 0)
+		plane = newObject(self, objects, newPoint(body, [(getXYPlane(origin), '')], {
+			'x': f'{name}.BodyOffsetX',
+		}))
+
+		name = spreadsheet.getName()
+		y = newObject(self, objects, newPoint(body, [(plane, '')], {
+			'z': f'{name}.Tolerance',
+		}))
+
+		x = newObject(self, objects, newPoint(body, [(plane, '')], {
+			'x': f'cos({name}.ConnectorAngle)',
+			'y': f'sin({name}.ConnectorAngle)',
+		}))
+
+		plane.Visibility = False
+		y.Visibility = False
+		x.Visibility = False
+
+		document.recompute()
+		plane = newObject(self, objects, newPlane(body, [(plane, ''), (y, ''), (x, '')], {}, 'OZX'))
+
+		sketch = newObject(self, objects, newSketch(body, plane))
+
+		offset = self.Connector['Radius1']
+		radius = self.Connector['Radius2']
+		width = self.Connector['Length'] / 2.0
+
+		x = offset - width
+		y = width - radius
+
+		sketch.addGeometry([
+			Part.ArcOfCircle(Part.Circle(App.Vector(x, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), offset), pi / 2.0, -pi / 2.0),
+			Part.LineSegment(App.Vector(x, -offset, 0.0), App.Vector(y, -radius, 0.0)),
+			Part.ArcOfCircle(Part.Circle(App.Vector(y, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, pi / 2.0),
+			Part.LineSegment(App.Vector(y, radius, 0.0), App.Vector(x, offset, 0.0)),
+			Part.LineSegment(App.Vector(-width, 0.0, 0.0), App.Vector(width, 0.0, 0.0)),
+		], False)
+
+		sketch.toggleConstruction(4)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('Horizontal', 4),
+			Sketcher.Constraint('Tangent', 0, 1, 3, 2),
+			Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+			Sketcher.Constraint('Tangent', 2, 1, 1, 2),
+			Sketcher.Constraint('Tangent', 2, 2, 3, 1),
+			Sketcher.Constraint('PointOnObject', 0, 3, -1),
+			Sketcher.Constraint('PointOnObject', 2, 3, -1),
+			Sketcher.Constraint('PointOnObject', 4, 1, 0),
+			Sketcher.Constraint('PointOnObject', 4, 2, 2),
+			Sketcher.Constraint('Symmetric', 4, 1, 4, 2, -1, 1),
+			Sketcher.Constraint('Radius', 0, offset),
+			Sketcher.Constraint('Radius', 2, radius),
+			Sketcher.Constraint('Distance', 4, 1, 4, 2, self.Connector['Length']),
+		])
+
+		setConstraint(sketch, 10, name, [
+			'ConnectorRadius1',
+			'ConnectorRadius2',
+			'ConnectorLength',
+		])
+
+		plane = newObject(self, objects, newPlane(body, [(plane, '')], {
+			'z': f'{name}.InHeight',
+		}))
+
+		value = sketch
+
+		document.recompute()
+		name = sketch.Name
+		sketch = newObject(self, objects, newSketch(body, plane))
+
+		sketch.addExternal(name, 'Edge1')
+		sketch.addExternal(name, 'Edge3')
+
+		width = self.Connector['Offset']
+
+		offset += width
+		radius += width
+
+		sketch.addGeometry([
+			Part.ArcOfCircle(Part.Circle(App.Vector(x, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), offset), pi / 2.0, -pi / 2.0),
+			Part.LineSegment(App.Vector(x, -offset, 0.0), App.Vector(y, -radius, 0.0)),
+			Part.ArcOfCircle(Part.Circle(App.Vector(y, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, pi / 2.0),
+			Part.LineSegment(App.Vector(y, radius, 0.0), App.Vector(x, offset, 0.0)),
+			Part.LineSegment(App.Vector(0.0, 0.0, 0.0), App.Vector(x, offset, 0.0)),
+		], False)
+
+		sketch.toggleConstruction(4)
+
+		sketch.addConstraint([
+			Sketcher.Constraint('Tangent', 0, 1, 3, 2),
+			Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+			Sketcher.Constraint('Tangent', 2, 1, 1, 2),
+			Sketcher.Constraint('Tangent', 2, 2, 3, 1),
+			Sketcher.Constraint('Coincident', 0, 3, -3, 3),
+			Sketcher.Constraint('Coincident', 2, 3, -4, 3),
+			Sketcher.Constraint('Coincident', 4, 1, -3, 1),
+			Sketcher.Constraint('Coincident', 4, 2, 0, 1),
+			Sketcher.Constraint('Perpendicular', -3, 4),
+			Sketcher.Constraint('Distance', 4, 1, 4, 2, width),
+		])
+
+		setConstraint(sketch, 9, spreadsheet, [
+			'ConnectorOffset',
+		])
+
+		additiveLoft = newObject(self, objects, newAdditiveLoft(body, sketch, [(value, [''])]))
+
+		binder = newObject(self, objects, newBinder(body, [(objects[32], '')]))
+
+		pocket = newObject(self, objects, newPocket(body, binder))
+		pocket.ReferenceAxis = None
+
+		mirrored = newObject(self, objects, newMirrored(body, objects[57]))
+		mirrored.Originals = [pocket]
+
+		body.Tip = mirrored
+		mirrored.Visibility = True
+
+		name = spreadsheet.getName()
+		link = newObject(self, objects, newLink(document, getObject(servo, 4)), True)
+		link.setExpression('.Placement.Base.z', f'{name}.ServoOffsetY + {name}.Tolerance')
+
+		object = newObject(self, objects, newSpreadsheet(document), True)
+		spreadsheet = Spreadsheet(object)
+
+		object = getObjectName(servo, 0)
+		spreadsheet.set(1, '', {
+			'LegLengthY': f'2 * {name}.LegRadius + {name}.Tolerance + {object}.Height2 + {object}.Height3 + {object}.Height4',
+		})
+
+		setObjects(self)
+		return self.objects
+
+	def export(self):
+		if len(self.labels) > 0:
+			self.exports = getExports(self.objects, [
+				(self.labels[-1], ['LegLengthY']),
+			])
+		else:
+			self.exports = None
+
+class Parameters:
+	Height = 100.0
+
+	Size = 1000
+
+	Tolerance = 0.001
+
+	def __init__(self, parameters, vectors):
+		self.leg = []
+		for leg in parameters:
+			if len(leg) > 1:
+				self.leg.append(self.getLeg(leg))
+
+		size = len(self.leg)
+		if size > 0 and size == len(vectors):
+			self.parameters = [App.Vector(vector) for vector in vectors]
+		else:
+			self.parameters = None
+
+	def getLeg(self, leg, parameters = False):
+		object = []
+		part = leg[0]
+		size = len(leg)
+
+		if parameters:
+			normal = App.Vector(part['normal'])
+			normal.normalize()
+
+			parameters = {
+				'origin': App.Vector(part['origin']),
+				'normal': App.Vector(normal),
+			}
+
+			vector = App.Vector(part['vector'])
+			vector = vector.sub(normal.multiply(normal.dot(vector)))
+			vector.normalize()
+
+			parameters['vector'] = App.Vector(vector)
+			object.append(parameters)
+
+			angle = App.Vector(parameters['normal'])
+			value = pi / 2.0
+			for index in range(1, size):
+				part = leg[index]
+				vector = part['vector']
+
+				normal = App.Vector(vector[0])
+				normal.normalize()
+
+				parameters = {
+					'length': quantity(str(part['length'])),
+					'vector': [
+						App.Vector(normal),
+					],
+				}
+
+				normal = App.Vector(vector[1])
+				normal.normalize()
+
+				parameters['vector'].append(App.Vector(normal))
+				vector = parameters['vector']
+
+				normal = vector[0].cross(normal)
+				normal.normalize()
+				angle = angle.getAngle(normal)
+				if angle > value:
+					normal.multiply(-1)
+					angle = pi - angle
+
+				parameters['angle'] = quantity(f'{angle} rad')
+				parameters['normal'] = App.Vector(normal)
+
+				angle = App.Vector(vector[0])
+				object.append(parameters)
+		else:
+			object.append({
+				'origin': App.Vector(part['origin']),
+				'normal': App.Vector(part['normal']),
+				'vector': App.Vector(part['vector']),
+			})
+
+			for index in range(1, size):
+				part = leg[index]
+				vector = part['vector']
+
+				object.append({
+					'length': quantity(str(part['length'])),
+					'vector': [
+						App.Vector(vector[0]),
+						App.Vector(vector[1]),
+					],
+				})
+
+		return object
+
+	def getPoints(self, servo, cone, cylinder, leg, parameters = True):
+		objects = []
+		object = leg
+
+		if parameters:
+			object = self.getLeg(object, True)
+
+		part = object[0]
+		size = len(object)
+
+		point = App.Vector(part['origin'])
+		normal = App.Vector(part['normal'])
+
+		height = servo.Height['1'] + servo.Height['2'] + servo.Height['3'] + servo.Height['4'] + cylinder.Height
+		offset = servo.exports[0]['Diameter'] / 2.0 + cone.Leg['Offset1'] + cone.Leg['Offset2']
+		radius = cone.Out['Radius1']
+		width = cylinder.Tolerance + cone.Servo['OffsetY'] + cone.Tolerance + height - cone.Out['Radius1']
+
+		height = cone.Out['Height'] + cylinder.Tolerance
+		for index in range(1, size):
+			leg = {}
+			part = object[index]
+
+			vector = App.Vector(part['normal'])
+			axis = normal.cross(vector)
+			leg['normal'] = App.Vector(vector)
+
+			normal.multiply(height)
+			point = point.add(normal)
+
+			normal.normalize()
+			normal = normal.cross(axis)
+
+			normal.normalize()
+			normal.multiply(radius)
+
+			rotation = App.Rotation(axis, part['angle'].getValueAs('deg'))
+			normal = rotation.multVec(normal).sub(normal)
+			point = point.add(normal)
+
+			vector.multiply(width)
+			point = point.add(vector)
+
+			vector = App.Vector(part['vector'][0])
+			normal = App.Vector(vector)
+
+			vector.multiply(servo.Body['OffsetX'])
+			point = point.sub(vector)
+			leg['origin'] = App.Vector(point)
+
+			vector = App.Vector(normal)
+			vector.multiply(offset)
+			leg['vector'] = [
+				App.Vector(point.sub(vector)),
+			]
+			point = point.add(vector)
+
+			vector = App.Vector(normal)
+			vector.multiply(part['length'])
+			point = point.add(vector)
+
+			leg['vector'].append(App.Vector(point))
+			objects.append(leg)
+
+			vector = App.Vector(normal)
+			vector.multiply(cone.Out['Height'])
+			point = point.sub(vector)
+
+		return objects
+
+	def getParameter(self, servo, cone, cylinder, leg, parameter):
+		object = self.getLeg(leg)
+		parameter = App.Vector(parameter)
+
+		parameters = self.getPoints(servo, cone, cylinder, object)
+		value = parameters[-1]['vector'][1].distanceToPoint(parameter)
+
+		index = 0
+		while index < self.Size and value > self.Tolerance:
+			size = len(object)
+			objects = []
+			height = 4.0 * (float(size) - 1.0)
+			for part in range(1, size):
+				parameters = self.getLeg(object)
+				parameters[part]['length'] += quantity(f'{self.Tolerance} mm')
+				parameters = self.getPoints(servo, cone, cylinder, parameters)
+				objects.append(height * (parameters[-1]['vector'][1].distanceToPoint(parameter) - value) / self.Tolerance)
+
+				parameters = self.getLeg(object)
+				parameters[part]['vector'][1].x += self.Tolerance
+				parameters = self.getPoints(servo, cone, cylinder, parameters)
+				objects.append(height * (parameters[-1]['vector'][1].distanceToPoint(parameter) - value) / self.Tolerance)
+
+				parameters = self.getLeg(object)
+				parameters[part]['vector'][1].y += self.Tolerance
+				parameters = self.getPoints(servo, cone, cylinder, parameters)
+				objects.append(height * (parameters[-1]['vector'][1].distanceToPoint(parameter) - value) / self.Tolerance)
+
+				parameters = self.getLeg(object)
+				parameters[part]['vector'][1].z += self.Tolerance
+				parameters = self.getPoints(servo, cone, cylinder, parameters)
+				objects.append(height * (parameters[-1]['vector'][1].distanceToPoint(parameter) - value) / self.Tolerance)
+
+			height = 0.0
+			for part in range(len(objects)):
+				width = objects[part]
+				if abs(width) < self.Tolerance:
+					objects[part] = 0.0
+				else:
+					width = -value / width
+					objects[part] = width
+
+					width = abs(width)
+					if width > height:
+						height = width
+
+			if height > 1.0:
+				height = 1.0 / height
+				for part in range(len(objects)):
+					objects[part] *= height
+
+			offset = 0
+			for part in range(1, size):
+				leg = object[part]
+
+				leg['length'] += quantity(f'{objects[offset]} mm')
+				width = leg['length'].getValueAs('mm')
+				if width < cone.Out['Height'].getValueAs('mm'):
+					leg['length'] = quantity(str(cone.Out['Height']))
+				elif width > self.Height:
+					leg['length'] = quantity('{self.Height} mm')
+
+				leg['vector'][1].x += objects[offset + 1]
+				leg['vector'][1].y += objects[offset + 2]
+				leg['vector'][1].z += objects[offset + 3]
+
+				offset += 4
+
+			parameters = self.getPoints(servo, cone, cylinder, object)
+			value = parameters[-1]['vector'][1].distanceToPoint(parameter)
+			index += 1
+
+		return object
+
+	def get(self, servo, cone, cylinder):
+		if self.parameters is None:
+			return [self.getLeg(leg) for leg in self.leg]
+		else:
+			return [self.getParameter(servo, cone, cylinder, self.leg[index], self.parameters[index]) for index in range(len(self.leg))]
+
+class Cylinder:
+	Leg = Parameters([
+		[
+			{
+				'origin': App.Vector(-33.0, -101.0, 70.0),
+				'normal': App.Vector(-22.0, -22.0, -6.0),
+				'vector': App.Vector(-4.0, 17.0, -34.0),
+			},
+			{
+				'length': quantity('30.0 mm'),
+				'vector': [
+					App.Vector(-24.0, -4.0, -4.0),
+					App.Vector(-18.0, -32.0, -6.0),
+				],
+			},
+			{
+				'length': quantity('25.0 mm'),
+				'vector': [
+					App.Vector(36.0, -55.0, -19.0),
+					App.Vector(13.0, -50.0, -45.0),
+				],
+			},
+			{
+				'length': quantity('20.0 mm'),
+				'vector': [
+					App.Vector(-34.0, -12.0, -25.0),
+					App.Vector(-26.0, -40.0, -6.0),
+				],
+			},
+		],
+		[
+			{
+				'origin': App.Vector(-44.0, -31.0, 40.0),
+				'normal': App.Vector(-12.0, -9.0, -18.0),
+				'vector': App.Vector(7.0, -13.0, -4.0),
+			},
+			{
+				'length': quantity('50.0 mm'),
+				'vector': [
+					App.Vector(-49.0, -21.0, -15.0),
+					App.Vector(-18.0, -28.0, -15.0),
+				],
+			},
+			{
+				'length': quantity('35.0 mm'),
+				'vector': [
+					App.Vector(-41.0, 33.0, -26.0),
+					App.Vector(-41.0, 6.0, -20.0),
+				],
+			},
+			{
+				'length': quantity('20.0 mm'),
+				'vector': [
+					App.Vector(-20.0, -15.0, -64.0),
+					App.Vector(-32.0, -22.0, -15.0),
+				],
+			},
+		],
+		[
+			{
+				'origin': App.Vector(-40.0, 66.0, 22.0),
+				'normal': App.Vector(-22.0, 5.0, -8.0),
+				'vector': App.Vector(3.0, -30.0, 1.0),
+			},
+			{
+				'length': quantity('20.0 mm'),
+				'vector': [
+					App.Vector(-67.0, -2.0, -19.0),
+					App.Vector(-39.0, -30.0, -19.0),
+				],
+			},
+			{
+				'length': quantity('25.0 mm'),
+				'vector': [
+					App.Vector(11.0, 71.0, -25.0),
+					App.Vector(-19.0, -10.0, -9.0),
+				],
+			},
+			{
+				'length': quantity('20.0 mm'),
+				'vector': [
+					App.Vector(-21.0, 23.0, -13.0),
+					App.Vector(-17.0, 26.0, 20.0),
+				],
+			},
+		],
+	], [
+		App.Vector(-110.0, -200.0, -30.0),
+		App.Vector(-210.0, 0.0, -60.0),
+		App.Vector(-115.0, 185.0, -45.0),
+	])
+
+	Angle = quantity('-90.0 deg')
+
+	Height = quantity('4.0 mm')
+
+	Tolerance = quantity('0.001 mm')
+
+	def __init__(self, document = None):
+		self.document = getDocument(document)
+
+		self.labels = [
+			'Spreadsheet004',
+			'Part001',
+			'Spreadsheet005',
+		]
+
+	def build(self, servo, cone):
+		objects = resetObjects(self)
+		document = self.document
+
+		object = newObject(self, objects, newSpreadsheet(document), True)
+		spreadsheet = Spreadsheet(object)
+
+		spreadsheet.set(1, '', {
+			'Angle': self.Angle,
+			'Height': self.Height,
+			'Tolerance': self.Tolerance,
+		})
+
+		name = getObjectName(cone, 0)
+		exports = newObject(self, objects, newPart(document), True)
+
+		object = newObject(self, objects, newSpreadsheet(document), True)
+		spreadsheet = Spreadsheet(object)
+
+		index = 1
+		row = 1
+
+		for leg in self.Leg.get(servo, cone, self):
+			export = None
+			offset = None
+
+			leg = self.Leg.getLeg(leg, True)
+			part = leg[0]
+
+			origin = App.Vector(part['origin'])
+			normal = App.Vector(part['normal'])
+			vector = App.Vector(part['vector'])
+
+			size = len(leg)
+			for parameters in range(1, size):
+				part = leg[parameters]
+				vectors = [
+					[
+						App.Vector(normal),
+						App.Vector(part['normal']),
+						App.Vector(vector),
+					],
+					[],
+				]
+
+				if parameters == 1:
+					parameters = [
+						[
+							App.Vector(origin),
+						],
+						[
+							App.Vector(-origin.x, origin.y, origin.z),
+						],
+						[
+							App.Vector(vectors[0][0]),
+							App.Vector(vectors[0][2]),
+						],
+						[],
+					]
+
+					vector = parameters[2][0]
+					parameters[3].append(App.Vector(-vector.x, vector.y, vector.z))
+
+					vector = parameters[2][1]
+					parameters[3].append(App.Vector(-vector.x, vector.y, vector.z))
+				else:
+					parameters = None
+
+				normal = vectors[0][1]
+				vector = App.Vector(part['vector'][0])
+
+				angle = cone.Connector['Angle'].getValueAs('deg')
+				rotation = App.Rotation(normal, angle)
+				vectors[0].append(rotation.multVec(vector))
+
+				vector = vectors[0][0]
+				vectors[1].append(App.Vector(-vector.x, vector.y, vector.z))
+
+				vector = vectors[0][1]
+				vectors[1].append(App.Vector(-vector.x, vector.y, vector.z))
+
+				if parameters is None:
+					normal = vectors[1][0]
+					vector = vectors[0][2]
+					vector = App.Vector(-vector.x, vector.y, vector.z)
+
+					angle = 2.0 * self.Angle.getValueAs('deg') + 180.0
+					rotation = App.Rotation(normal, angle)
+					vectors[1].append(rotation.multVec(vector))
+				else:
+					vector = vectors[0][2]
+					vectors[1].append(App.Vector(-vector.x, vector.y, vector.z))
+
+				normal = vectors[1][1]
+				vector = App.Vector(part['vector'][0])
+				vector = App.Vector(-vector.x, vector.y, vector.z)
+
+				angle = cone.Connector['Angle'].getValueAs('deg')
+				rotation = App.Rotation(normal, angle)
+				vectors[1].append(rotation.multVec(vector))
+
+				vector = vectors[0][0]
+				axis = App.Vector(0.0, vector.z, -vector.y)
+				angle = quantity(f'{acos(vector.x)} rad').getValueAs('deg')
+
+				rotation = App.Rotation(axis, angle)
+				for vector in range(len(vectors[0])):
+					vectors[0][vector] = rotation.multVec(vectors[0][vector])
+
+				if parameters is not None:
+					parameters[0].append(App.Vector(axis))
+					parameters[0].append(angle)
+
+				vector = vectors[0][1]
+				angle = quantity(f'{-atan2(vector.z, vector.y)} rad').getValueAs('deg')
+
+				rotation = App.Rotation(App.Vector(1.0, 0.0, 0.0), angle)
+				for vector in range(1, len(vectors[0])):
+					vectors[0][vector] = rotation.multVec(vectors[0][vector])
+
+				if parameters is not None:
+					parameters[0].append(angle)
+
+				normal = vectors[0][2]
+				vector = vectors[0][3]
+
+				angle = part['angle'].getValueAs('deg')
+				object = {
+					'Angle': f'{angle} deg',
+					'Length': str(part['length']),
+					'X1': f'{normal.x} mm',
+					'X2': f'{vector.x} mm',
+					'Y1': f'{normal.y} mm',
+					'Y2': f'{vector.y} mm',
+					'Z1': f'{normal.z} mm',
+					'Z2': f'{vector.z} mm',
+				}
+
+				vector = vectors[1][0]
+				axis = App.Vector(0.0, vector.z, -vector.y)
+				angle = quantity(f'{acos(vector.x)} rad').getValueAs('deg')
+
+				rotation = App.Rotation(axis, angle)
+				for vector in range(len(vectors[1])):
+					vectors[1][vector] = rotation.multVec(vectors[1][vector])
+
+				if parameters is not None:
+					parameters[1].append(axis)
+					parameters[1].append(angle)
+
+				vector = vectors[1][1]
+				angle = quantity(f'{-atan2(vector.z, vector.y)} rad').getValueAs('deg')
+
+				rotation = App.Rotation(App.Vector(1.0, 0.0, 0.0), angle)
+				for vector in range(1, len(vectors[1])):
+					vectors[1][vector] = rotation.multVec(vectors[1][vector])
+
+				if parameters is not None:
+					parameters[1].append(angle)
+
+				normal = vectors[1][2]
+				vector = vectors[1][3]
+
+				object['X3'] = f'{normal.x} mm'
+				object['X4'] = f'{vector.x} mm'
+				object['Y3'] = f'{normal.y} mm'
+				object['Y4'] = f'{vector.y} mm'
+				object['Z3'] = f'{normal.z} mm'
+				object['Z4'] = f'{vector.z} mm'
+
+				row = spreadsheet.set(row, f'Leg{index}', object)
+
+				if parameters is not None:
+					normal = parameters[2]
+					vector = parameters[3]
+
+					row = spreadsheet.set(row, f'Leg{index}Cone', {
+						'X1': f'{normal[0].x} mm',
+						'X2': f'{normal[1].x} mm',
+						'X3': f'{vector[0].x} mm',
+						'X4': f'{vector[1].x} mm',
+						'Y1': f'{normal[0].y} mm',
+						'Y2': f'{normal[1].y} mm',
+						'Y3': f'{vector[0].y} mm',
+						'Y4': f'{vector[1].y} mm',
+						'Z1': f'{normal[0].z} mm',
+						'Z2': f'{normal[1].z} mm',
+						'Z3': f'{vector[0].z} mm',
+						'Z4': f'{vector[1].z} mm',
+					})
+
+					normal = parameters[0]
+					vector = parameters[1]
+
+					row = spreadsheet.set(row, f'Leg{index}Connector', {
+						'Angle1': f'{normal[2]} deg',
+						'Angle2': f'{normal[3]} deg',
+						'Angle3': f'{vector[2]} deg',
+						'Angle4': f'{vector[3]} deg',
+						'X1': f'{normal[0].x} mm',
+						'X2': f'{normal[1].x} mm',
+						'X3': f'{vector[0].x} mm',
+						'X4': f'{vector[1].x} mm',
+						'Y1': f'{normal[0].y} mm',
+						'Y2': f'{normal[1].y} mm',
+						'Y3': f'{vector[0].y} mm',
+						'Y4': f'{vector[1].y} mm',
+						'Z1': f'{normal[0].z} mm',
+						'Z2': f'{normal[1].z} mm',
+						'Z3': f'{vector[0].z} mm',
+						'Z4': f'{vector[1].z} mm',
+					})
+
+				index += 1
+
+				normal = App.Vector(part['vector'][0])
+				vector = App.Vector(part['normal'])
+
+				angle = self.Angle.getValueAs('deg') + 90.0
+				rotation = App.Rotation(normal, angle)
+				vector = rotation.multVec(vector)
+
+			parameters = self.Leg.getPoints(servo, cone, self, leg, False)
+			for part in parameters:
+				body = newObject(self, objects, newBody(document))
+				origin = getOrigin(body)
+				plane = getXYPlane(origin)
+
+				normal = part['origin']
+				object = newObject(self, objects, newPoint(body, plane, {
+					'x': f'{normal.x} mm',
+					'y': f'{normal.y} mm',
+					'z': f'{normal.z} mm',
+				}))
+
+				value = object.Name
+
+				vector = part['vector']
+				normal = vector[0]
+				origin = newObject(self, objects, newPoint(body, plane, {
+					'x': f'{normal.x} mm',
+					'y': f'{normal.y} mm',
+					'z': f'{normal.z} mm',
+				}))
+
+				normal = vector[1]
+				object = newObject(self, objects, newPoint(body, plane, {
+					'x': f'{normal.x} mm',
+					'y': f'{normal.y} mm',
+					'z': f'{normal.z} mm',
+				}))
+
+				document.recompute()
+				plane = newObject(self, objects, newPlane(body, [(origin, ''), (object, '')], {}, 'OZX'))
+
+				sketch = newObject(self, objects, newSketch(body, plane))
+
+				sketch.addGeometry([
+					Part.Circle(App.Vector(0.0, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), cone.Out['Radius1']),
+				], False)
+
+				sketch.addConstraint([
+					Sketcher.Constraint('Coincident', 0, 3, -1, 1),
+					Sketcher.Constraint('Radius', 0, cone.Out['Radius1']),
+				])
+
+				setConstraint(sketch, 1, name, [
+					'OutRadius1',
+				])
+
+				plane = newObject(self, objects, newPlane(body, [(object, ''), (origin, '')], {}, 'OZX'))
+
+				pad = newObject(self, objects, newPad(body, sketch, plane))
+
+				normal = App.Vector(part['normal'])
+
+				part = newObject(self, objects, newPart(document))
+				part.addObject(body)
+
+				part.setExpression('.Placement.Base.x', f'-{value}.Placement.Base.x')
+				part.setExpression('.Placement.Base.y', f'-{value}.Placement.Base.y')
+				part.setExpression('.Placement.Base.z', f'-{value}.Placement.Base.z')
+
+				pad = object.Name
+
+				object = newObject(self, objects, newPart(document))
+				object.addObject(part)
+
+				object.setExpression('.Placement.Rotation.Axis.x', f'{normal.x} mm')
+				object.setExpression('.Placement.Rotation.Axis.y', f'{normal.y} mm')
+				object.setExpression('.Placement.Rotation.Axis.z', f'{normal.z} mm')
+
+				object.setExpression('.Placement.Base.x', f'{value}.Placement.Base.x')
+				object.setExpression('.Placement.Base.y', f'{value}.Placement.Base.y')
+				object.setExpression('.Placement.Base.z', f'{value}.Placement.Base.z')
+
+				if export is None:
+					exports.addObject(object)
+				else:
+					export.addObject(object)
+				export = part
+
+				part = origin.Name
+
+				body = newObject(self, objects, newBody(document))
+				origin = getOrigin(body)
+				plane = getXYPlane(origin)
+
+				origin = newObject(self, objects, newPoint(body, plane, {
+					'x': f'-{part}.Placement.Base.x',
+					'y': f'{part}.Placement.Base.y',
+					'z': f'{part}.Placement.Base.z',
+				}))
+
+				object = newObject(self, objects, newPoint(body, plane, {
+					'x': f'-{pad}.Placement.Base.x',
+					'y': f'{pad}.Placement.Base.y',
+					'z': f'{pad}.Placement.Base.z',
+				}))
+
+				document.recompute()
+				plane = newObject(self, objects, newPlane(body, [(origin, ''), (object, '')], {}, 'OZX'))
+
+				sketch = newObject(self, objects, newSketch(body, plane))
+
+				sketch.addGeometry([
+					Part.Circle(App.Vector(0.0, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), cone.Out['Radius1']),
+				], False)
+
+				sketch.addConstraint([
+					Sketcher.Constraint('Coincident', 0, 3, -1, 1),
+					Sketcher.Constraint('Radius', 0, cone.Out['Radius1']),
+				])
+
+				setConstraint(sketch, 1, name, [
+					'OutRadius1',
+				])
+
+				plane = newObject(self, objects, newPlane(body, [(object, ''), (origin, '')], {}, 'OZX'))
+
+				pad = newObject(self, objects, newPad(body, sketch, plane))
+
+				part = newObject(self, objects, newPart(document))
+				part.addObject(body)
+
+				part.setExpression('.Placement.Base.x', f'{value}.Placement.Base.x')
+				part.setExpression('.Placement.Base.y', f'-{value}.Placement.Base.y')
+				part.setExpression('.Placement.Base.z', f'-{value}.Placement.Base.z')
+
+				object = newObject(self, objects, newPart(document))
+				object.addObject(part)
+
+				object.setExpression('.Placement.Rotation.Axis.x', f'{-normal.x} mm')
+				object.setExpression('.Placement.Rotation.Axis.y', f'{normal.y} mm')
+				object.setExpression('.Placement.Rotation.Axis.z', f'{normal.z} mm')
+
+				object.setExpression('.Placement.Base.x', f'-{value}.Placement.Base.x')
+				object.setExpression('.Placement.Base.y', f'{value}.Placement.Base.y')
+				object.setExpression('.Placement.Base.z', f'{value}.Placement.Base.z')
+
+				if offset is None:
+					exports.addObject(object)
+				else:
+					offset.addObject(object)
+				offset = part
+
+		setObjects(self)
+		return self.objects
+
+	def export(self):
+		if len(self.labels) > 0:
+			exports = []
+			index = 1
+			for leg in self.Leg.leg:
+				size = len(leg)
+				for leg in range(1, size):
+					exports.append(f'Leg{index}Angle')
+					exports.append(f'Leg{index}Length')
+
+					exports.append(f'Leg{index}X1')
+					exports.append(f'Leg{index}Y1')
+					exports.append(f'Leg{index}Z1')
+
+					exports.append(f'Leg{index}X2')
+					exports.append(f'Leg{index}Y2')
+					exports.append(f'Leg{index}Z2')
+
+					exports.append(f'Leg{index}X3')
+					exports.append(f'Leg{index}Y3')
+					exports.append(f'Leg{index}Z3')
+
+					exports.append(f'Leg{index}X4')
+					exports.append(f'Leg{index}Y4')
+					exports.append(f'Leg{index}Z4')
+
+					if leg == 1:
+						exports.append(f'Leg{index}ConnectorAngle1')
+						exports.append(f'Leg{index}ConnectorAngle2')
+						exports.append(f'Leg{index}ConnectorAngle3')
+						exports.append(f'Leg{index}ConnectorAngle4')
+
+						exports.append(f'Leg{index}ConnectorX1')
+						exports.append(f'Leg{index}ConnectorY1')
+						exports.append(f'Leg{index}ConnectorZ1')
+
+						exports.append(f'Leg{index}ConnectorX2')
+						exports.append(f'Leg{index}ConnectorY2')
+						exports.append(f'Leg{index}ConnectorZ2')
+
+						exports.append(f'Leg{index}ConnectorX3')
+						exports.append(f'Leg{index}ConnectorY3')
+						exports.append(f'Leg{index}ConnectorZ3')
+
+						exports.append(f'Leg{index}ConnectorX4')
+						exports.append(f'Leg{index}ConnectorY4')
+						exports.append(f'Leg{index}ConnectorZ4')
+
+					index += 1
+
+			self.exports = getExports(self.objects, [
+				(self.labels[-1], exports),
+			])
+		else:
+			self.exports = None
+
+class Connector:
+	def __init__(self, document = None):
+		self.document = getDocument(document)
+
+		self.labels = [
+			'Part038',
+			'Body023',
+			'Body024',
+			'Body025',
+			'Body026',
+			'Body027',
+			'Body028',
+			'Body029',
+			'Body030',
+			'Body031',
+			'Body032',
+			'Body033',
+			'Body034',
+			'Body035',
+			'Body036',
+			'Body037',
+			'Body038',
+			'Body039',
+			'Body040',
+			'Spreadsheet006',
+		]
+
+	def build(self, servo, cone, cylinder):
+		objects = resetObjects(self)
+		document = self.document
+
+		index = 1
+		part = newObject(self, objects, newPart(document), True)
+		for leg in cylinder.Leg.leg:
+			size = len(leg)
+			for body in range(1, size):
+				body = newObject(self, objects, newConnector(self, objects, document, cone, cylinder, index, 1))
+				part.addObject(body)
+
+				body = newObject(self, objects, newConnector(self, objects, document, cone, cylinder, index, 3))
+				part.addObject(body)
+
+				index += 1
+
+		object = newObject(self, objects, newSpreadsheet(document), True)
+		spreadsheet = Spreadsheet(object)
+
+		index = 1
+		row = 1
+
+		parameters = cylinder.exports[0]
+		for leg in cylinder.Leg.leg:
+			size = len(leg)
+			for part in range(1, size):
+				vector = App.Vector(cone.In['Height'] + cylinder.Tolerance, 0.0, 0.0)
+				normal = App.Vector(0.0, -cone.Out['Radius1'], 0.0)
+
+				rotation = App.Rotation(App.Vector(0.0, 0.0, 1.0), cylinder.exports[0][f'Leg{index}Angle'].getValueAs('deg'))
+				normal = rotation.multVec(normal).sub(normal)
+				vector = vector.add(normal)
+
+				normal = rotation.multVec(App.Vector(cylinder.Tolerance, 0.0, 0.0))
+				vector = vector.add(normal)
+
+				object = {
+					'X': f'{vector.x} mm',
+					'Y': f'{vector.y} mm',
+					'Z': f'{vector.z} mm',
+				}
+
+				vector = rotation.multVec(App.Vector(0.0, 1.0, 0.0))
+				normal = App.Vector(parameters[f'Leg{index}X2'], parameters[f'Leg{index}Y2'], parameters[f'Leg{index}Z2'])
+
+				name = getObjectName(cone, 0)
+				angle = quantity(f'{atan2(vector.dot(normal), -normal.z)} rad').getValueAs('deg')
+				object['Angle1'] = f'{angle} deg - {name}.ConnectorAngle'
+
+				normal = App.Vector(parameters[f'Leg{index}X4'], parameters[f'Leg{index}Y4'], parameters[f'Leg{index}Z4'])
+				angle = quantity(f'{atan2(vector.dot(normal), -normal.z)} rad').getValueAs('deg')
+				object['Angle2'] = f'{angle} deg - {name}.ConnectorAngle'
+
+				row = spreadsheet.set(row, f'Leg{index}', object)
+
+				if part > 1:
+					name = getObjectName(cylinder, 0)
+					object = {
+						'Angle1': f'{name}.Angle',
+						'Angle2': f'{name}.Angle',
+						'Y': quantity('0.0 mm'),
+					}
+
+					name = cylinder.exports[0]['FullName']
+					angle = object['Angle1']
+					object['Angle1'] = f'{angle} - atan2({name}.Leg{index}Z1; {name}.Leg{index}Y1)'
+
+					angle = object['Angle2']
+					object['Angle2'] = f'{angle} - atan2({name}.Leg{index}Z3; {name}.Leg{index}Y3)'
+
+					name = servo.exports[0]['FullName']
+					x = f'{name}.Diameter / 2'
+
+					name = getObjectName(cone, 0)
+					x += f' + {name}.LegOffset1 + {name}.LegOffset2 - {name}.InHeight'
+					object['Z'] = f'{name}.OutRadius1'
+
+					name = cylinder.exports[0]['FullName']
+					object['X'] = f'{x} + {name}.Leg{index - 1}Length'
+
+					row = spreadsheet.set(row, f'Leg{index}Connector', object)
+
+				index += 1
+
+		setObjects(self)
+		return self.objects
+
+	def export(self):
+		if len(self.labels) > 0:
+			exports = []
+			index = 1
+			for leg in Cylinder.Leg.leg:
+				size = len(leg)
+				for leg in range(1, size):
+					exports.append(f'Leg{index}Angle1')
+					exports.append(f'Leg{index}Angle2')
+
+					exports.append(f'Leg{index}X')
+					exports.append(f'Leg{index}Y')
+					exports.append(f'Leg{index}Z')
+
+					if leg > 1:
+						exports.append(f'Leg{index}ConnectorAngle1')
+						exports.append(f'Leg{index}ConnectorAngle2')
+
+						exports.append(f'Leg{index}ConnectorX')
+						exports.append(f'Leg{index}ConnectorY')
+						exports.append(f'Leg{index}ConnectorZ')
+
+					index += 1
+
+			self.exports = getExports(self.objects, [
+				(self.labels[-1], exports),
+			])
+		else:
+			self.exports = None
+
+class Leg:
+	Angle = quantity('210.0 deg')
+
+	Fillet = {
+		'1': quantity('9.0 mm'),
+		'2': quantity('4.0 mm'),
+	}
+
+	Height = quantity('4.0 mm')
+
+	Radius = quantity('16.7 mm')
+
+	def __init__(self, document = None):
+		self.document = getDocument(document)
+
+		self.labels = [
+			'Spreadsheet007',
+			'Part039',
+			'Body041',
+			'Body042',
+			'Body043',
+			'Body044',
+			'Body045',
+			'Body046',
+			'Body047',
+			'Body048',
+			'Body049',
+		]
+
+	def build(self, servo, cone, cylinder):
+		objects = resetObjects(self)
+		document = self.document
+
+		object = newObject(self, objects, newSpreadsheet(document), True)
+		spreadsheet = Spreadsheet(object)
+
+		row = spreadsheet.set(1, '', {
+			'Angle': self.Angle,
+		})
+
+		row = spreadsheet.set(row, 'Fillet', self.Fillet)
+
+		row = spreadsheet.set(row, '', {
+			'Height': self.Height,
+		})
+
+		spreadsheet.set(row, '', {
+			'Radius': self.Radius,
+		})
+
+		index = 1
+		part = newObject(self, objects, newPart(document), True)
+		for leg in cylinder.Leg.leg:
+			size = len(leg)
+			for body in range(1, size):
+				body = newObject(self, objects, newLeg(self, objects, document, spreadsheet, servo, cone, cylinder, index))
+				part.addObject(body)
+
+				index += 1
+
+		setObjects(self)
+		return self.objects
+
+	def export(self):
+		self.exports = None
+
+class Build:
+	def __init__(self, document = None):
+		self.document = getDocument(document)
+
+		self.labels = [
+			'Spreadsheet008',
+			'Part040',
+		]
+
+	def build(self, servo, cone, cylinder, connector, leg):
+		objects = resetObjects(self)
+		document = self.document
+
+		object = newObject(self, objects, newSpreadsheet(document), True)
+		spreadsheet = Spreadsheet(object)
+
+		index = 1
+		row = 1
+
+		for parameters in cylinder.Leg.leg:
+			size = len(parameters)
+			for part in range(1, size):
+				row = spreadsheet.set(row, f'Leg{index}', {
+					'Angle1': quantity('0.0 deg'),
+					'Angle2': quantity('0.0 deg'),
+				})
+
+				index += 1
+
+		index = 1
+		part = newObject(self, objects, newPart(document), True)
+		for body in cylinder.Leg.leg:
+			size = len(body) - 1
+
+			body = newObject(self, objects, newBody(document))
+			origin = getOrigin(body)
+
+			name = cylinder.exports[0]['FullName']
+			plane = newObject(self, objects, newPoint(body, [(getXYPlane(origin), '')], {
+				'x': f'{name}.Leg{index}ConnectorX1',
+				'y': f'{name}.Leg{index}ConnectorY1',
+				'z': f'{name}.Leg{index}ConnectorZ1',
+			}))
+
+			x = newObject(self, objects, newPoint(body, [(plane, '')], {
+				'x': f'{name}.Leg{index}ConeX1',
+				'y': f'{name}.Leg{index}ConeY1',
+				'z': f'{name}.Leg{index}ConeZ1',
+			}))
+
+			y = newObject(self, objects, newPoint(body, [(plane, '')], {
+				'x': f'{name}.Leg{index}ConeX2',
+				'y': f'{name}.Leg{index}ConeY2',
+				'z': f'{name}.Leg{index}ConeZ2',
+			}))
+
+			plane.Visibility = False
+			x.Visibility = False
+			y.Visibility = False
+
+			document.recompute()
+			height = newObject(self, objects, newPlane(body, [(plane, ''), (y, ''), (x, '')], {}, 'OZX'))
+
+			object = newObject(self, objects, newPlane(body, [(plane, ''), (x, ''), (y, '')], {}, 'OZX'))
+
+			offset = newObject(self, objects, newPlane(body, [(plane, ''), (x, ''), (y, '')], {}, 'OXY'))
+
+			name = getObjectName(cone, 0)
+			plane = newObject(self, objects, newPlane(body, [(object, '')], {
+				'z': f'{name}.OutHeight',
+			}))
+
+			x = newObject(self, objects, newPlane(body, [(offset, '')], {
+				'z': f'-{name}.OutRadius1',
+			}))
+
+			y = newObject(self, objects, newPlane(body, [(offset, '')], {
+				'z': f'-{name}.OutRadius2',
+			}))
+
+			document.recompute()
+			sketch = newObject(self, objects, newSketch(body, height))
+
+			sketch.addExternal(plane.Name, 'Plane')
+			sketch.addExternal(x.Name, 'Plane')
+			sketch.addExternal(y.Name, 'Plane')
+
+			vectors = [
+				App.Vector(0.0, 0.0, 0.0),
+				App.Vector(cone.Out['Height'], 0.0, 0.0),
+				App.Vector(cone.Out['Height'], cone.Out['Radius1'], 0.0),
+				App.Vector(0.0, cone.Out['Radius2'], 0.0),
+			]
+
+			sketch.addGeometry([
+				Part.LineSegment(vectors[0], vectors[1]),
+				Part.LineSegment(vectors[1], vectors[2]),
+				Part.LineSegment(vectors[2], vectors[3]),
+				Part.LineSegment(vectors[3], vectors[0]),
+			], False)
+
+			sketch.addConstraint([
+				Sketcher.Constraint('Horizontal', 0),
+				Sketcher.Constraint('Vertical', 1),
+				Sketcher.Constraint('Coincident', 0, 1, -1, 1),
+				Sketcher.Constraint('Coincident', 0, 2, 1, 1),
+				Sketcher.Constraint('Coincident', 1, 2, 2, 1),
+				Sketcher.Constraint('Coincident', 2, 2, 3, 1),
+				Sketcher.Constraint('Coincident', 3, 2, 0, 1),
+				Sketcher.Constraint('PointOnObject', 0, 2, -3),
+				Sketcher.Constraint('PointOnObject', 1, 2, -4),
+				Sketcher.Constraint('PointOnObject', 2, 2, -5),
+				Sketcher.Constraint('PointOnObject', 2, 2, -2),
+			])
+
+			revolution = newObject(self, objects, newRevolution(body, sketch, (sketch, ['H_Axis'])))
+
+			height = newObject(self, objects, newPlane(body, [(height, '')], {
+				'x': f'{name}.OutHeight - {name}.InHeight',
+			}))
+
+			x = newObject(self, objects, newPlane(body, [(offset, '')], {
+				'z': f'-{name}.InRadius1',
+			}))
+
+			y = newObject(self, objects, newPlane(body, [(offset, '')], {
+				'z': f'-{name}.InRadius2',
+			}))
+
+			document.recompute()
+			sketch = newObject(self, objects, newSketch(body, height))
+
+			sketch.addExternal(plane.Name, 'Plane')
+			sketch.addExternal(x.Name, 'Plane')
+			sketch.addExternal(y.Name, 'Plane')
+
+			vectors = [
+				App.Vector(0.0, 0.0, 0.0),
+				App.Vector(cone.In['Height'], 0.0, 0.0),
+				App.Vector(cone.In['Height'], cone.In['Radius1'], 0.0),
+				App.Vector(0.0, cone.In['Radius2'], 0.0),
+			]
+
+			sketch.addGeometry([
+				Part.LineSegment(vectors[0], vectors[1]),
+				Part.LineSegment(vectors[1], vectors[2]),
+				Part.LineSegment(vectors[2], vectors[3]),
+				Part.LineSegment(vectors[3], vectors[0]),
+			], False)
+
+			sketch.addConstraint([
+				Sketcher.Constraint('Horizontal', 0),
+				Sketcher.Constraint('Vertical', 1),
+				Sketcher.Constraint('Coincident', 0, 1, -1, 1),
+				Sketcher.Constraint('Coincident', 0, 2, 1, 1),
+				Sketcher.Constraint('Coincident', 1, 2, 2, 1),
+				Sketcher.Constraint('Coincident', 2, 2, 3, 1),
+				Sketcher.Constraint('Coincident', 3, 2, 0, 1),
+				Sketcher.Constraint('PointOnObject', 0, 2, -3),
+				Sketcher.Constraint('PointOnObject', 1, 2, -4),
+				Sketcher.Constraint('PointOnObject', 2, 2, -5),
+				Sketcher.Constraint('PointOnObject', 2, 2, -2),
+			])
+
+			groove = newObject(self, objects, newGroove(body, sketch, (sketch, ['H_Axis'])))
+
+			document.recompute()
+			sketch = newObject(self, objects, newSketch(body, plane))
+
+			offset = cone.Connector['Radius1']
+			radius = cone.Connector['Radius2']
+			width = cone.Connector['Length'] / 2.0
+
+			x = offset - width
+			y = width - radius
+
+			sketch.addGeometry([
+				Part.ArcOfCircle(Part.Circle(App.Vector(x, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), offset), pi / 2.0, -pi / 2.0),
+				Part.LineSegment(App.Vector(x, -offset, 0.0), App.Vector(y, -radius, 0.0)),
+				Part.ArcOfCircle(Part.Circle(App.Vector(y, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, pi / 2.0),
+				Part.LineSegment(App.Vector(y, radius, 0.0), App.Vector(x, offset, 0.0)),
+				Part.LineSegment(App.Vector(-width, 0.0, 0.0), App.Vector(width, 0.0, 0.0)),
+			], False)
+
+			sketch.toggleConstruction(4)
+
+			sketch.addConstraint([
+				Sketcher.Constraint('Horizontal', 4),
+				Sketcher.Constraint('Tangent', 0, 1, 3, 2),
+				Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+				Sketcher.Constraint('Tangent', 2, 1, 1, 2),
+				Sketcher.Constraint('Tangent', 2, 2, 3, 1),
+				Sketcher.Constraint('PointOnObject', 0, 3, -1),
+				Sketcher.Constraint('PointOnObject', 2, 3, -1),
+				Sketcher.Constraint('PointOnObject', 4, 1, 0),
+				Sketcher.Constraint('PointOnObject', 4, 2, 2),
+				Sketcher.Constraint('Symmetric', 4, 1, 4, 2, -1, 1),
+				Sketcher.Constraint('Radius', 0, offset),
+				Sketcher.Constraint('Radius', 2, radius),
+				Sketcher.Constraint('Distance', 4, 1, 4, 2, cone.Connector['Length']),
+			])
+
+			setConstraint(sketch, 10, name, [
+				'ConnectorRadius1',
+				'ConnectorRadius2',
+				'ConnectorLength',
+			])
+
+			plane = newObject(self, objects, newPlane(body, [(plane, '')], {
+				'z': f'-{name}.InHeight',
+			}))
+
+			value = sketch
+
+			document.recompute()
+			name = sketch.Name
+			sketch = newObject(self, objects, newSketch(body, plane))
+
+			sketch.addExternal(name, 'Edge1')
+			sketch.addExternal(name, 'Edge3')
+
+			width = cone.Connector['Offset']
+
+			offset += width
+			radius += width
+
+			sketch.addGeometry([
+				Part.ArcOfCircle(Part.Circle(App.Vector(x, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), offset), pi / 2.0, -pi / 2.0),
+				Part.LineSegment(App.Vector(x, -offset, 0.0), App.Vector(y, -radius, 0.0)),
+				Part.ArcOfCircle(Part.Circle(App.Vector(y, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, pi / 2.0),
+				Part.LineSegment(App.Vector(y, radius, 0.0), App.Vector(x, offset, 0.0)),
+				Part.LineSegment(App.Vector(0.0, 0.0, 0.0), App.Vector(x, offset, 0.0)),
+			], False)
+
+			sketch.toggleConstruction(4)
+
+			sketch.addConstraint([
+				Sketcher.Constraint('Tangent', 0, 1, 3, 2),
+				Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+				Sketcher.Constraint('Tangent', 2, 1, 1, 2),
+				Sketcher.Constraint('Tangent', 2, 2, 3, 1),
+				Sketcher.Constraint('Coincident', 0, 3, -3, 3),
+				Sketcher.Constraint('Coincident', 2, 3, -4, 3),
+				Sketcher.Constraint('Coincident', 4, 1, -3, 1),
+				Sketcher.Constraint('Coincident', 4, 2, 0, 1),
+				Sketcher.Constraint('Perpendicular', -3, 4),
+				Sketcher.Constraint('Distance', 4, 1, 4, 2, width),
+			])
+
+			name = getObjectName(cone, 0)
+			setConstraint(sketch, 9, name, [
+				'ConnectorOffset',
+			])
+
+			additiveLoft = newObject(self, objects, newAdditiveLoft(body, sketch, [(value, [''])]))
+
+			part.addObject(body)
+			document.recompute()
+
+			body = newObject(self, objects, newBody(document))
+			origin = getOrigin(body)
+
+			name = cylinder.exports[0]['FullName']
+			plane = newObject(self, objects, newPoint(body, [(getXYPlane(origin), '')], {
+				'x': f'{name}.Leg{index}ConnectorX3',
+				'y': f'{name}.Leg{index}ConnectorY3',
+				'z': f'{name}.Leg{index}ConnectorZ3',
+			}))
+
+			x = newObject(self, objects, newPoint(body, [(plane, '')], {
+				'x': f'{name}.Leg{index}ConeX3',
+				'y': f'{name}.Leg{index}ConeY3',
+				'z': f'{name}.Leg{index}ConeZ3',
+			}))
+
+			y = newObject(self, objects, newPoint(body, [(plane, '')], {
+				'x': f'{name}.Leg{index}ConeX4',
+				'y': f'{name}.Leg{index}ConeY4',
+				'z': f'{name}.Leg{index}ConeZ4',
+			}))
+
+			plane.Visibility = False
+			x.Visibility = False
+			y.Visibility = False
+
+			document.recompute()
+			height = newObject(self, objects, newPlane(body, [(plane, ''), (y, ''), (x, '')], {}, 'OZX'))
+
+			object = newObject(self, objects, newPlane(body, [(plane, ''), (x, ''), (y, '')], {}, 'OZX'))
+
+			offset = newObject(self, objects, newPlane(body, [(plane, ''), (x, ''), (y, '')], {}, 'OXY'))
+
+			name = getObjectName(cone, 0)
+			plane = newObject(self, objects, newPlane(body, [(object, '')], {
+				'z': f'{name}.OutHeight',
+			}))
+
+			x = newObject(self, objects, newPlane(body, [(offset, '')], {
+				'z': f'-{name}.OutRadius1',
+			}))
+
+			y = newObject(self, objects, newPlane(body, [(offset, '')], {
+				'z': f'-{name}.OutRadius2',
+			}))
+
+			document.recompute()
+			sketch = newObject(self, objects, newSketch(body, height))
+
+			sketch.addExternal(plane.Name, 'Plane')
+			sketch.addExternal(x.Name, 'Plane')
+			sketch.addExternal(y.Name, 'Plane')
+
+			vectors = [
+				App.Vector(0.0, 0.0, 0.0),
+				App.Vector(cone.Out['Height'], 0.0, 0.0),
+				App.Vector(cone.Out['Height'], cone.Out['Radius1'], 0.0),
+				App.Vector(0.0, cone.Out['Radius2'], 0.0),
+			]
+
+			sketch.addGeometry([
+				Part.LineSegment(vectors[0], vectors[1]),
+				Part.LineSegment(vectors[1], vectors[2]),
+				Part.LineSegment(vectors[2], vectors[3]),
+				Part.LineSegment(vectors[3], vectors[0]),
+			], False)
+
+			sketch.addConstraint([
+				Sketcher.Constraint('Horizontal', 0),
+				Sketcher.Constraint('Vertical', 1),
+				Sketcher.Constraint('Coincident', 0, 1, -1, 1),
+				Sketcher.Constraint('Coincident', 0, 2, 1, 1),
+				Sketcher.Constraint('Coincident', 1, 2, 2, 1),
+				Sketcher.Constraint('Coincident', 2, 2, 3, 1),
+				Sketcher.Constraint('Coincident', 3, 2, 0, 1),
+				Sketcher.Constraint('PointOnObject', 0, 2, -3),
+				Sketcher.Constraint('PointOnObject', 1, 2, -4),
+				Sketcher.Constraint('PointOnObject', 2, 2, -5),
+				Sketcher.Constraint('PointOnObject', 2, 2, -2),
+			])
+
+			revolution = newObject(self, objects, newRevolution(body, sketch, (sketch, ['H_Axis'])))
+
+			height = newObject(self, objects, newPlane(body, [(height, '')], {
+				'x': f'{name}.OutHeight - {name}.InHeight',
+			}))
+
+			x = newObject(self, objects, newPlane(body, [(offset, '')], {
+				'z': f'-{name}.InRadius1',
+			}))
+
+			y = newObject(self, objects, newPlane(body, [(offset, '')], {
+				'z': f'-{name}.InRadius2',
+			}))
+
+			document.recompute()
+			sketch = newObject(self, objects, newSketch(body, height))
+
+			sketch.addExternal(plane.Name, 'Plane')
+			sketch.addExternal(x.Name, 'Plane')
+			sketch.addExternal(y.Name, 'Plane')
+
+			vectors = [
+				App.Vector(0.0, 0.0, 0.0),
+				App.Vector(cone.In['Height'], 0.0, 0.0),
+				App.Vector(cone.In['Height'], cone.In['Radius1'], 0.0),
+				App.Vector(0.0, cone.In['Radius2'], 0.0),
+			]
+
+			sketch.addGeometry([
+				Part.LineSegment(vectors[0], vectors[1]),
+				Part.LineSegment(vectors[1], vectors[2]),
+				Part.LineSegment(vectors[2], vectors[3]),
+				Part.LineSegment(vectors[3], vectors[0]),
+			], False)
+
+			sketch.addConstraint([
+				Sketcher.Constraint('Horizontal', 0),
+				Sketcher.Constraint('Vertical', 1),
+				Sketcher.Constraint('Coincident', 0, 1, -1, 1),
+				Sketcher.Constraint('Coincident', 0, 2, 1, 1),
+				Sketcher.Constraint('Coincident', 1, 2, 2, 1),
+				Sketcher.Constraint('Coincident', 2, 2, 3, 1),
+				Sketcher.Constraint('Coincident', 3, 2, 0, 1),
+				Sketcher.Constraint('PointOnObject', 0, 2, -3),
+				Sketcher.Constraint('PointOnObject', 1, 2, -4),
+				Sketcher.Constraint('PointOnObject', 2, 2, -5),
+				Sketcher.Constraint('PointOnObject', 2, 2, -2),
+			])
+
+			groove = newObject(self, objects, newGroove(body, sketch, (sketch, ['H_Axis'])))
+
+			document.recompute()
+			sketch = newObject(self, objects, newSketch(body, plane))
+
+			offset = cone.Connector['Radius1']
+			radius = cone.Connector['Radius2']
+			width = cone.Connector['Length'] / 2.0
+
+			x = offset - width
+			y = width - radius
+
+			sketch.addGeometry([
+				Part.ArcOfCircle(Part.Circle(App.Vector(x, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), offset), pi / 2.0, -pi / 2.0),
+				Part.LineSegment(App.Vector(x, -offset, 0.0), App.Vector(y, -radius, 0.0)),
+				Part.ArcOfCircle(Part.Circle(App.Vector(y, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, pi / 2.0),
+				Part.LineSegment(App.Vector(y, radius, 0.0), App.Vector(x, offset, 0.0)),
+				Part.LineSegment(App.Vector(-width, 0.0, 0.0), App.Vector(width, 0.0, 0.0)),
+			], False)
+
+			sketch.toggleConstruction(4)
+
+			sketch.addConstraint([
+				Sketcher.Constraint('Horizontal', 4),
+				Sketcher.Constraint('Tangent', 0, 1, 3, 2),
+				Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+				Sketcher.Constraint('Tangent', 2, 1, 1, 2),
+				Sketcher.Constraint('Tangent', 2, 2, 3, 1),
+				Sketcher.Constraint('PointOnObject', 0, 3, -1),
+				Sketcher.Constraint('PointOnObject', 2, 3, -1),
+				Sketcher.Constraint('PointOnObject', 4, 1, 0),
+				Sketcher.Constraint('PointOnObject', 4, 2, 2),
+				Sketcher.Constraint('Symmetric', 4, 1, 4, 2, -1, 1),
+				Sketcher.Constraint('Radius', 0, offset),
+				Sketcher.Constraint('Radius', 2, radius),
+				Sketcher.Constraint('Distance', 4, 1, 4, 2, cone.Connector['Length']),
+			])
+
+			setConstraint(sketch, 10, name, [
+				'ConnectorRadius1',
+				'ConnectorRadius2',
+				'ConnectorLength',
+			])
+
+			plane = newObject(self, objects, newPlane(body, [(plane, '')], {
+				'z': f'-{name}.InHeight',
+			}))
+
+			value = sketch
+
+			document.recompute()
+			name = sketch.Name
+			sketch = newObject(self, objects, newSketch(body, plane))
+
+			sketch.addExternal(name, 'Edge1')
+			sketch.addExternal(name, 'Edge3')
+
+			width = cone.Connector['Offset']
+
+			offset += width
+			radius += width
+
+			sketch.addGeometry([
+				Part.ArcOfCircle(Part.Circle(App.Vector(x, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), offset), pi / 2.0, -pi / 2.0),
+				Part.LineSegment(App.Vector(x, -offset, 0.0), App.Vector(y, -radius, 0.0)),
+				Part.ArcOfCircle(Part.Circle(App.Vector(y, 0.0, 0.0), App.Vector(0.0, 0.0, 1.0), radius), -pi / 2.0, pi / 2.0),
+				Part.LineSegment(App.Vector(y, radius, 0.0), App.Vector(x, offset, 0.0)),
+				Part.LineSegment(App.Vector(0.0, 0.0, 0.0), App.Vector(x, offset, 0.0)),
+			], False)
+
+			sketch.toggleConstruction(4)
+
+			sketch.addConstraint([
+				Sketcher.Constraint('Tangent', 0, 1, 3, 2),
+				Sketcher.Constraint('Tangent', 0, 2, 1, 1),
+				Sketcher.Constraint('Tangent', 2, 1, 1, 2),
+				Sketcher.Constraint('Tangent', 2, 2, 3, 1),
+				Sketcher.Constraint('Coincident', 0, 3, -3, 3),
+				Sketcher.Constraint('Coincident', 2, 3, -4, 3),
+				Sketcher.Constraint('Coincident', 4, 1, -3, 1),
+				Sketcher.Constraint('Coincident', 4, 2, 0, 1),
+				Sketcher.Constraint('Perpendicular', -3, 4),
+				Sketcher.Constraint('Distance', 4, 1, 4, 2, width),
+			])
+
+			name = getObjectName(cone, 0)
+			setConstraint(sketch, 9, name, [
+				'ConnectorOffset',
+			])
+
+			additiveLoft = newObject(self, objects, newAdditiveLoft(body, sketch, [(value, [''])]))
+
+			part.addObject(body)
+			document.recompute()
+
+			index += size
+
+		index = 1
+		for parameters in cylinder.Leg.leg:
+			build = None
+
+			normal = None
+			vector = None
+
+			size = len(parameters)
+			for body in range(1, size):
+				if body > 1:
+					build = None
+				else:
+					build = part
+
+				normal = newBuild(self, objects, document, spreadsheet, servo, cone, cylinder, connector, leg, index, 0, normal, build)
+				vector = newBuild(self, objects, document, spreadsheet, servo, cone, cylinder, connector, leg, index, 1, vector, build)
+
+				index += 1
+
+		setObjects(self)
+		return self.objects
+
+	def export(self):
+		self.exports = None
+
+def build():
+	servo = Servo()
+	servo.build()
+
+	cone = Cone()
+	cone.build(servo)
+
+	cylinder = Cylinder()
+	cylinder.build(servo, cone)
+
+	connector = Connector()
+	connector.build(servo, cone, cylinder)
+
+	leg = Leg()
+	leg.build(servo, cone, cylinder)
+
+	build = Build()
+	build.build(servo, cone, cylinder, connector, leg)
+
+if __name__ == '__main__':
+	build()
